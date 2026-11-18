@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\View;
@@ -25,11 +26,24 @@ class AppServiceProvider extends ServiceProvider
         // A new password signs every phone out (the website's other sessions are already handled by Laravel).
         User::updated(function (User $user) {
             if ($user->wasChanged('password')) $user->apiTokens()->delete();
+            // Bust short-lived employee caches so the mention dropdown / rail reflect the change promptly.
+            if ($user->wasChanged(['name', 'avatar', 'is_active', 'position', 'first_name', 'last_name'])) {
+                Cache::forget('active_employees_full_list');
+                Cache::forget('active_employees_list');
+            }
+        });
+
+        User::created(function () {
+            Cache::forget('active_employees_full_list');
+            Cache::forget('active_employees_list');
         });
 
         View::composer('layouts.app', function ($view) {
             if (Auth::check()) {
-                $view->with('onlineUsers', $this->teamRail(Auth::id()));
+                $uid = Auth::id();
+                // Cache per-user for 30 s. The JS rail already re-polls online status every 30 s
+                // independently, so a 30 s stale on the initial HTML render is imperceptible.
+                $view->with('onlineUsers', Cache::remember('team_rail_' . $uid, 30, fn () => $this->teamRail($uid)));
             }
         });
     }
@@ -72,12 +86,18 @@ class AppServiceProvider extends ServiceProvider
             }
         }
 
+        // Only the columns the rail actually needs — was get() (all columns including password, permissions JSON, etc.)
         return User::where('is_active', true)
             ->where('id', '!=', $me)
-            ->get()
-            ->each(function ($u) use ($lastByUser) {
-                $u->last_msg_at = $lastByUser[$u->id] ?? null;
-                $u->is_online   = $u->last_seen_at && \Carbon\Carbon::parse($u->last_seen_at)->diffInMinutes(now()) < 5;
+            ->get(['id', 'name', 'avatar', 'last_seen_at'])
+            ->map(function ($u) use ($lastByUser) {
+                return (object) [
+                    'id'         => $u->id,
+                    'name'       => $u->name,
+                    'avatar_url' => $u->avatar_url,
+                    'is_online'  => $u->last_seen_at && \Carbon\Carbon::parse($u->last_seen_at)->diffInMinutes(now()) < 5,
+                    'last_msg_at'=> $lastByUser[$u->id] ?? null,
+                ];
             })
             ->sort(function ($a, $b) {
                 // people with a chat first, newest conversation on top; the rest alphabetically

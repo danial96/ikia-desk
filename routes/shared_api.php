@@ -77,8 +77,14 @@ Route::get('/local-task/{id}', function ($id, \Illuminate\Http\Request $request)
             'action'=>$a->action,'field'=>$a->field,'old'=>$a->old_value,'new'=>$a->new_value]);
     }
 
-    $employees = \App\Models\User::where('is_active',true)->orderBy('name')
-        ->get(['id','name','first_name','last_name','position'])->map(fn($u)=>['id'=>$u->id,'name'=>$u->name,'avatar'=>$u->avatar_url]);
+    // This endpoint is polled every 3 s per open task panel — cache the full employees list to avoid
+    // a full table scan on every tick. 60 s TTL: staff changes are rare and a minute delay is fine.
+    $employees = \Illuminate\Support\Facades\Cache::remember('active_employees_full_list', 60, fn () =>
+        \App\Models\User::where('is_active',true)->orderBy('name')
+            ->get(['id','name','first_name','last_name','position'])
+            ->map(fn($u) => ['id' => $u->id, 'name' => $u->name, 'avatar' => $u->avatar_url])
+            ->values()
+    );
 
     // "Viewed by" (Bitrix-style eye icon): everyone who has ever opened this task, most
     // recent first, each shown in the VIEWING user's own timezone.
