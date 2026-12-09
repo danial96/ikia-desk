@@ -374,6 +374,7 @@ const parseDescAttachments = raw => {
     while ((m = re.exec(raw||'')) !== null) {
         if (m[1] !== undefined)      atts.push({ type:'img',  url: diskFileUrl(m[1]), isDisk:true });
         else if (m[2] !== undefined) { /* [img] markers are drawn in the description text itself, at their place */ }
+        else if (/\.(jpe?g|png|gif|webp|bmp|svg)(\?|#|$)/i.test((m[4]||'').trim())) atts.push({ type:'img', url: m[4].trim() });   // a picture kept as an attachment
         else                         atts.push({ type:'file', name: m[3], url: m[4].trim() });
     }
     if (!atts.length) return '';
@@ -1785,7 +1786,7 @@ window.tpStopChatPoll = function() {
 window.tpCreatedCard = function(data, iso){
     const t=data.task||{}, creator=data.creator, assignee=data.assignee;
     const stLabel={new:'New',pending:'Pending',in_progress:'In Progress',reviewing:'Reviewing',paused:'Deferred',completed:'Completed'}[t.status]||t.status||'';
-    let plain=(t.description||'').replace(/\[[^\]]*\]/g,' ').replace(/<[^>]+>/g,' ').replace(/&nbsp;/g,' ').replace(/[ \t]+/g,' ')
+    let plain=(t.description||'').replace(/\[img\][\s\S]*?\[\/img\]/gi,' ').replace(/\[file name="[^"]*"\][\s\S]*?\[\/file\]/gi,' ').replace(/\[[^\]]*\]/g,' ').replace(/<[^>]+>/g,' ').replace(/&nbsp;/g,' ').replace(/[ \t]+/g,' ')
         .split('\n').map(x=>x.trim()).filter(Boolean).join('\n');
     if(plain.length>160) plain=plain.slice(0,160).trim()+'…';
     const dtxt=esc(plain).replace(/\n/g,'<br>');
@@ -1998,7 +1999,7 @@ window.tpEditOpenFull = function(taskId, data) {
         const attList = []; let m;
         while((m = re.exec(t.description||'')) !== null){
             if(m[1]!==undefined) attList.push({name: m[1].trim().split('/').pop(), url: m[1].trim()});
-            else attList.push({name: m[2], url: m[3].trim()});
+            else attList.push({name: m[2], url: m[3].trim(), file: true});
         }
         ntSetAttachments(attList);
     }
@@ -2119,7 +2120,8 @@ window.tpEditSubmit = function() {
 };
 
 /* ─── submit comment ───────────────────────────────────── */
-window.tpSubmitComment=function(taskId){
+window.tpSubmitComment=function(taskId, opts){
+    opts = opts || {};
     const ta=$('tp-comment-text');
     const txt=(ta.value||'').trim();
 
@@ -2149,6 +2151,7 @@ window.tpSubmitComment=function(taskId){
         return;
     }
 
+    if (window.uploadGuard && uploadGuard('tp-comment-text')) return;     // a file is still going up: it would be left out
     const attachTags=window.getAttachmentTags?window.getAttachmentTags('tp-comment-text'):'';
     if(!txt&&!attachTags){ ta.focus(); return; }
     const mentions=window._mentionCollect?window._mentionCollect('tp-comment-text'):[];
@@ -2158,14 +2161,29 @@ window.tpSubmitComment=function(taskId){
     const parentId=window._tpReplyToId||null;
     const btn=$('tp-comment-footer').querySelector('button[onclick*="tpSubmitComment"]');
     if(btn){btn.disabled=true;btn.style.opacity='.5';}
-    fetch(TP_LOCAL_URL+'/'+taskId+'/comment',{
+    // the comment shows at once, faded with "Sending…", and is swapped for the real one when the server has it
+    // (a send started from the drop/paste popup already has its own "sending" bubble there)
+    let echo=null;
+    if(!opts.noEcho){
+        const tmp=document.createElement('div');
+        tmp.innerHTML=chatBubble({isMine:true, text:parseMsg(fullContent), raw:fullContent, time:fmtTimeOnly(new Date()), showName:false, msgId:null});
+        echo=tmp.firstElementChild;
+        if(echo){
+            echo.style.opacity='.65';
+            const tk=echo.querySelector('.fa-check-double');
+            if(tk) tk.outerHTML='<span style="font-size:11px;color:#5a8a6a;white-space:nowrap;margin-left:3px;"><i class="far fa-clock" style="margin-right:3px;"></i>Sending…</span>';
+            const ph0=$('tp-messages').querySelector('[style*="comment-slash"]'); if(ph0) ph0.closest('div').remove();
+            $('tp-messages').appendChild(echo); $('tp-messages').scrollTop=$('tp-messages').scrollHeight;
+        }
+    }
+    return fetch(TP_LOCAL_URL+'/'+taskId+'/comment',{
         method:'POST',
         headers:{'Content-Type':'application/json','X-CSRF-TOKEN':TP_CSRF,'Accept':'application/json'},
         body:JSON.stringify({content:fullContent, mentions, parent_id:parentId}),
     }).then(r=>r.json()).then(resp=>{
         // A rejected comment comes back as JSON with errors and no `comment` — don't clear the box and
         // append a fake "sent" bubble for something the server never saved (it used to do exactly that).
-        if(!resp||!resp.comment){ showToast((resp&&resp.errors&&resp.errors.content&&/greater than/.test(resp.errors.content[0])) ? 'Comment too long — the limit is '+window.MSG_MAX.toLocaleString()+' characters.' : 'Could not send comment.'); return; }
+        if(!resp||!resp.comment){ if(echo) echo.remove(); showToast((resp&&resp.errors&&resp.errors.content&&/greater than/.test(resp.errors.content[0])) ? 'Comment too long — the limit is '+window.MSG_MAX.toLocaleString()+' characters.' : 'Could not send comment.'); return; }
         ta.value=''; tpComposerState();
         if(window.clearAttachments) window.clearAttachments('tp-comment-text','tp-attach-preview');
         tpCancelReply();
@@ -2175,8 +2193,9 @@ window.tpSubmitComment=function(taskId){
         const msgs=$('tp-messages');
         // remove "no comments" placeholder if present
         const ph=msgs.querySelector('[style*="comment-slash"]'); if(ph) ph.closest('div').remove();
+        if(echo) echo.remove();
         msgs.appendChild(el.firstElementChild); msgs.scrollTop=msgs.scrollHeight;
-    }).catch(()=>showToast('Could not send comment.')).finally(()=>{ if(btn){btn.disabled=false;btn.style.opacity='1';} });
+    }).catch(()=>{ if(echo) echo.remove(); showToast('Could not send comment.'); }).finally(()=>{ if(btn){btn.disabled=false;btn.style.opacity='1';} });
 };
 
 // The drop/paste attach modal (layouts/app.blade.php) lives in a completely separate <script>
@@ -2184,7 +2203,7 @@ window.tpSubmitComment=function(taskId){
 // window-level function like this one. Without it, tgt.send() for 'tp-comment-text' silently
 // no-ops every time (typeof _currentTaskId is 'undefined' from that other scope), so a dropped
 // file just sits as a pending attachment instead of actually sending.
-window.tpSubmitCurrentComment = function () { if (_currentTaskId) tpSubmitComment(_currentTaskId); };
+window.tpSubmitCurrentComment = function () { if (_currentTaskId) return tpSubmitComment(_currentTaskId, { noEcho: true }); };
 
 /* ─── reply / like / more menu for a comment (Bitrix style) ────── */
 window.tpStartReply = function(msgId) {

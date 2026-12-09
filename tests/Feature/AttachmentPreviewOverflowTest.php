@@ -22,8 +22,8 @@ class AttachmentPreviewOverflowTest extends TestCase
 
         $this->assertStringContainsString('const ATT_VISIBLE = 10;', $html);
         $this->assertStringContainsString("tile.textContent = expanded ? 'Less' : '+' + hidden;", $html);
-        // the picker path and the drop/paste path both mark their chips so the overflow tile counts them
-        $this->assertSame(2, substr_count($html, "chip.dataset.att = '1';"));
+        // the picker path and the drop/paste path build their finished chips in one place, which marks them so the overflow tile counts them
+        $this->assertSame(1, substr_count($html, "chip.dataset.att = '1';"));
         $this->assertStringContainsString("pEl.dataset.expanded = ''; pEl.style.display = 'none';", $html);
     }
 

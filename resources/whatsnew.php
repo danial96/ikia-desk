@@ -183,4 +183,11 @@ return [
             'Fixed: the deadline calendar in a new task no longer closes on every click or gets cut off. Pick the date and time, it updates as you go, and it closes when you click outside.',
         ],
     ],
+    [
+        'id' => 29, 'date' => '2026-12-09',
+        'items' => [
+            'Fixed: taking a picture out of a task description box (the x on it) now only removes it from the box. It stays in the Files of the task.',
+            'New: files and videos you send in chats and task comments show a progress bar while they upload, then "Sending…" until they are delivered. You can cancel an upload with the x.',
+        ],
+    ],
 ];

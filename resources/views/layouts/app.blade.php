@@ -2097,6 +2097,7 @@ window.chatSend = async function() {
         return;
     }
 
+    if (window.uploadGuard && uploadGuard('chat-textarea')) return;     // a file is still going up: it would be left out
     if (!text && !attachTags) return;
     if (msgTooLong((attachTags ? attachTags.length + 1 : 0) + text.length)) return;   // nothing cleared yet, so nothing is lost
 
@@ -2118,7 +2119,7 @@ window.chatSend = async function() {
     const _cInner = document.getElementById('chat-msg-inner') || el;
     _cInner.insertAdjacentHTML('beforeend', chatBubble({isMine:true, name:'Me', avatar:'', text: fullText, time:timeStr, showName:false, parentPreview: replyPreview, parentId: replyToId}));
     const _cEcho = _cInner.lastElementChild;
-    if (_cEcho) { _cEcho.dataset.local = '1'; _cEcho.dataset.echoText = fullText; }   // lets the poll recognise it instead of adding it twice
+    if (_cEcho) { _cEcho.dataset.local = '1'; _cEcho.dataset.echoText = fullText; markSending(_cEcho); }   // lets the poll recognise it instead of adding it twice
     el.scrollTop = el.scrollHeight;
 
     try {
@@ -2186,6 +2187,12 @@ window.chatSend = async function() {
 
 
 /* Photo mosaic like Bitrix: rows of 2, then 3, then 2, then 3 … (used in messages, the paste popup and the "uploading" bubble) */
+/* an optimistic bubble shows a clock + "Sending…" in place of the tick until the server has the message */
+window.markSending = function (echo) {
+    if (!echo) return;
+    const tk = echo.querySelector('.chat-tick, .cp-tick');
+    if (tk) tk.outerHTML = '<span class="msg-sending" style="font-size:11px;color:rgba(0,0,0,.45);white-space:nowrap;"><i class="far fa-clock" style="margin-right:3px;"></i>Sending…</span>';
+};
 window.imgMosaic = function (items, o) {
     o = o || {};
     const rows = []; let i = 0, t = 0;
@@ -2209,8 +2216,8 @@ window.msgImgMosaic = function (urls, galKey) {
 /* ── Paste / attach popup (Bitrix style): preview, "Add more", compress option, caption, send ───────────── */
 (function() {
     const TARGETS = {
-        'chat-textarea':   { preview: 'chat-attach-preview', area: () => { const a = document.getElementById('chat-msg-area'); return a && (a.firstElementChild || a); }, send: () => window.chatSend && chatSend() },
-        'cp-textarea':     { preview: 'cp-attach-preview',   area: () => document.getElementById('cp-msg-inner') || document.getElementById('cp-msg-area'), send: () => window.cpSend && cpSend() },
+        'chat-textarea':   { echo: true, preview: 'chat-attach-preview', area: () => { const a = document.getElementById('chat-msg-area'); return a && (a.firstElementChild || a); }, send: () => window.chatSend && chatSend() },
+        'cp-textarea':     { echo: true, preview: 'cp-attach-preview',   area: () => document.getElementById('cp-msg-inner') || document.getElementById('cp-msg-area'), send: () => window.cpSend && cpSend() },
         'tp-comment-text': { preview: 'tp-attach-preview',   area: () => document.getElementById('tp-messages'), send: () => window.tpSubmitCurrentComment && tpSubmitCurrentComment() },
     };
     const esc = s => String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -2226,25 +2233,43 @@ window.msgImgMosaic = function (urls, galKey) {
         let pending = null;
         try {
             const area = tgt.area && tgt.area();
-            const q = files2.map(f => ({ f, st: 'wait', url: isImg(f) ? URL.createObjectURL(f) : null }));
-            // a photo that is being sent already has its own message bubble: it must not also stay in the "uploading" one (it showed twice)
-            const imgsQ = () => q.filter(it => it.url && it.st !== 'cancel' && it.st !== 'sent' && it.st !== 'sending');
-            const veil = it =>
-                '<div style="position:absolute;inset:0;background:rgba(0,0,0,.30);display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff;font-size:12px;gap:4px;">' +
-                '<span data-cancel="' + q.indexOf(it) + '" title="Don\'t send this one" style="width:38px;height:38px;border-radius:50%;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;font-size:20px;cursor:pointer;pointer-events:auto;">&times;</span>' +
-                (it.st === 'up' ? '<span><i class="fas fa-spinner fa-spin" style="margin-right:4px;"></i>Uploading…</span>' : '<span>Waiting…</span>') + '</div>';
+            const q = files2.map(f => ({ f, st: 'wait', pct: 0, url: isImg(f) ? URL.createObjectURL(f) : null }));
+            // while a file is being uploaded (and, where the chat draws no bubble of its own, while it is being sent) it shows here, whatever its type
+            const shownQ = () => q.filter(it => it.st === 'wait' || it.st === 'up' || (it.st === 'sending' && !tgt.echo));
+            const fmt = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+            const veil = it => {
+                const label = it.st === 'sending' ? '<span><i class="fas fa-spinner fa-spin" style="margin-right:4px;"></i>Sending…</span>'
+                    : it.st === 'up' ? '<span data-lbl="' + q.indexOf(it) + '"><i class="fas fa-spinner fa-spin" style="margin-right:4px;"></i>Uploading… ' + it.pct + '%</span>'
+                    : '<span>Waiting…</span>';
+                const bar = it.st === 'up' || it.st === 'sending'
+                    ? '<div style="width:70%;max-width:160px;height:5px;border-radius:3px;background:rgba(255,255,255,.35);overflow:hidden;"><div data-bar="' + q.indexOf(it) + '" style="height:100%;width:' + (it.st === 'sending' ? 100 : it.pct) + '%;background:#38bdf8;transition:width .15s linear;"></div></div>' : '';
+                const x = it.st === 'sending' ? '' :
+                    '<span data-cancel="' + q.indexOf(it) + '" title="Don\'t send this one" style="width:38px;height:38px;border-radius:50%;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;font-size:20px;cursor:pointer;pointer-events:auto;">&times;</span>';
+                return '<div style="position:absolute;inset:0;background:rgba(0,0,0,.34);display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff;font-size:12px;gap:5px;">' + x + label + bar + '</div>';
+            };
+            const tileBody = (it, h) => it.url
+                ? '<img src="' + it.url + '" style="width:100%;' + (h ? 'height:100%;object-fit:cover;' : '') + 'display:block;">'
+                : '<div style="width:100%;height:' + (h ? '100%' : '130px') + ';min-height:90px;background:#475569;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:#fff;padding:8px;box-sizing:border-box;">'
+                    + '<i class="fas ' + (/^video\//.test(it.f.type || '') ? 'fa-video' : 'fa-file') + '" style="font-size:26px;opacity:.9;"></i>'
+                    + '<span style="font-size:11px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.9;">' + esc(it.f.name || '') + ' · ' + fmt(it.f.size || 0) + '</span></div>';
             const paint = () => {
                 if (!pending) return;
-                const list = imgsQ();
+                const list = shownQ();
                 if (!list.length) { pending.style.display = 'none'; return; }
                 pending.style.display = 'flex';
-                const tile = it => '<img src="' + it.url + '" style="width:100%;height:100%;object-fit:cover;display:block;">' + veil(it);
                 pending.firstElementChild.innerHTML = list.length === 1
-                    ? '<div style="position:relative;width:280px;max-width:100%;border-radius:8px;overflow:hidden;"><img src="' + list[0].url + '" style="width:100%;display:block;">' + veil(list[0]) + '</div>'
-                    : imgMosaic(list.map(tile));
-                pending.querySelectorAll('[data-cancel]').forEach(x => x.onclick = () => { const it = q[+x.dataset.cancel]; if (it && it.st !== 'up') { it.st = 'cancel'; paint(); } });
+                    ? '<div style="position:relative;width:280px;max-width:100%;border-radius:8px;overflow:hidden;">' + tileBody(list[0], false) + veil(list[0]) + '</div>'
+                    : imgMosaic(list.map(it => tileBody(it, true) + veil(it)));
+                pending.querySelectorAll('[data-cancel]').forEach(x => x.onclick = () => { const it = q[+x.dataset.cancel]; if (it && it.st === 'wait') { it.st = 'cancel'; paint(); } else if (it && it.st === 'up' && it.abort) it.abort(); });
             };
-            if (area && imgsQ().length) {
+            const prog = it => (l, t) => {
+                it.pct = t ? Math.min(100, Math.round(l / t * 100)) : 0;
+                if (!pending) return;
+                const i = q.indexOf(it), b = pending.querySelector('[data-bar="' + i + '"]'), lb = pending.querySelector('[data-lbl="' + i + '"]');
+                if (b) b.style.width = it.pct + '%';
+                if (lb) lb.lastChild.textContent = 'Uploading… ' + it.pct + '%';
+            };
+            if (area && shownQ().length) {
                 pending = document.createElement('div');
                 pending.setAttribute('data-pending-upload', '1');
                 pending.style.cssText = 'display:flex;justify-content:flex-end;margin:4px 0;';
@@ -2253,19 +2278,21 @@ window.msgImgMosaic = function (urls, galKey) {
                 if (area.parentElement) area.parentElement.scrollTop = area.parentElement.scrollHeight + 9999;
                 if (area.scrollHeight > area.clientHeight) area.scrollTop = area.scrollHeight + 9999;
             }
-            // one message per photo, in order: upload → send → next (the first one carries the caption)
+            // one message per file, in order: upload → send → next (the first one carries the caption)
             let sent = 0;
             const keep = ta.value;
             for (const it of q) {
                 if (it.st === 'cancel') continue;
                 it.st = 'up'; paint();
-                await window.uploadFileDirect(it.f, textareaId, tgt.preview);
-                it.st = 'sending'; paint();      // the real message appears now; take this photo out of the uploading bubble
+                // no chip in the attach row for this one: the bubble above carries the progress
+                const ok = await window.uploadFileDirect(it.f, textareaId, null, prog(it), x => { it.abort = () => x.abort(); });
+                if (!ok) { it.st = 'cancel'; paint(); continue; }       // failed or cancelled: nothing to send for it
+                it.st = 'sending'; paint();      // chats draw their own bubble now (so this one goes); a task comment keeps it until the server has it
                 ta.value = sent === 0 ? (caption || keep) : '';
                 const r = tgt.send();
                 if (r && typeof r.then === 'function') await r; else await new Promise(res => setTimeout(res, 350));
                 it.st = 'sent'; sent++;
-                if (pending) { area.appendChild(pending); paint(); }   // the still-waiting photos stay below what was already sent
+                if (pending) { area.appendChild(pending); paint(); }   // the still-waiting files stay below what was already sent
                 if (area && area.parentElement) area.parentElement.scrollTop = area.parentElement.scrollHeight + 9999;
             }
             if (pending) { pending.remove(); pending = null; }
@@ -2937,56 +2964,127 @@ window.uploadAndInsert = async function(textareaId, fileInputId, previewId) {
     }
     input.value = '';
 };
-async function uploadOneAndInsert(file, textareaId, previewId) {
+/* ── uploads with a visible progress bar ──
+   Every file picked / dropped / pasted gets a chip in the attach row at once, with a bar and a % that fill while it
+   uploads (a big video can take minutes), and a x to cancel. Sending is held back until the uploads are done. */
+const _upBusy = {};
+window.uploadsBusy = function (textareaId) { return (_upBusy[textareaId] || 0) > 0; };
+window.uploadGuard = function (textareaId) {
+    if (!window.uploadsBusy(textareaId)) return false;
+    if (window.showToast) showToast('Still uploading. Send it when the bar is full.');
+    return true;
+};
+function xhrUpload(fd, onProgress, onXhr) {
+    return new Promise(function (resolve, reject) {
+        const x = new XMLHttpRequest();
+        x.open('POST', API_BASE + '/api/upload');
+        x.setRequestHeader('Accept', 'application/json');
+        x.upload.onprogress = function (e) { if (e.lengthComputable && onProgress) onProgress(e.loaded, e.total); };
+        x.onload = function () { try { resolve(JSON.parse(x.responseText)); } catch (e) { reject(new Error('bad response')); } };
+        x.onerror = function () { reject(new Error('network')); };
+        x.onabort = function () { const er = new Error('aborted'); er.aborted = true; reject(er); };
+        if (onXhr) onXhr(x);
+        x.send(fd);
+    });
+}
+const fmtBytes = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+function upChip(file, isImage) {
+    const chip = document.createElement('div');
+    chip.style.cssText = 'position:relative;flex-shrink:0;width:64px;';
+    const isVideo = /^video\//.test(file.type || '') || /\.(mp4|mov|webm|mkv|avi)$/i.test(file.name || '');
+    const thumb = isImage
+        ? `<img src="${URL.createObjectURL(file)}" style="width:64px;height:64px;object-fit:cover;border-radius:10px;border:2px solid rgba(14,165,233,.35);display:block;opacity:.5;">`
+        : `<div style="width:64px;height:64px;border-radius:10px;background:#64748b;display:flex;align-items:center;justify-content:center;opacity:.85;"><i class="fas ${isVideo ? 'fa-video' : 'fa-file'}" style="color:#fff;font-size:24px;"></i></div>`;
+    const nm = String(file.name || '').replace(/</g, '&lt;');
+    chip.innerHTML = thumb
+        + '<div data-pct style="position:absolute;left:0;top:0;width:64px;height:64px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:12px;font-weight:700;text-shadow:0 1px 3px rgba(0,0,0,.7);">0%</div>'
+        + '<div style="height:5px;border-radius:3px;background:rgba(148,163,184,.45);margin-top:4px;overflow:hidden;"><div data-bar style="height:100%;width:0;background:#0ea5e9;transition:width .15s linear;"></div></div>'
+        + `<p style="font-size:9.5px;color:rgba(255,255,255,.7);text-align:center;margin:3px 0 0;width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${nm}">${fmtBytes(file.size || 0)}</p>`
+        + '<button type="button" data-cancel title="Cancel upload" style="position:absolute;top:-6px;right:-6px;width:18px;height:18px;border-radius:50%;background:#ef4444;border:none;color:#fff;font-size:13px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;line-height:1;">&times;</button>';
+    return chip;
+}
+function upChipProgress(chip, loaded, total) {
+    if (!chip) return;
+    const pct = total ? Math.min(100, Math.round(loaded / total * 100)) : 0;
+    const bar = chip.querySelector('[data-bar]'), lb = chip.querySelector('[data-pct]');
+    if (bar) bar.style.width = pct + '%';
+    if (lb) lb.textContent = pct >= 100 ? '…' : pct + '%';
+}
+function doneChip(d, attId, textareaId, previewId, isImg) {
+    const chip = document.createElement('div');
+    chip.id = attId;
+    chip.style.cssText = 'position:relative;flex-shrink:0;';
+    const _rm = `<button type="button" onclick="removeAttachment('${textareaId}','${attId}','${previewId}')" style="position:absolute;top:-6px;right:-6px;width:18px;height:18px;border-radius:50%;background:#ef4444;border:none;color:#fff;font-size:13px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;line-height:1;">&times;</button>`;
+    if (isImg) {
+        chip.innerHTML = `<img src="${d.url}" style="width:64px;height:64px;object-fit:cover;border-radius:10px;border:2px solid rgba(14,165,233,.35);display:block;">${_rm}`;
+    } else {
+        const _ext = (d.name || '').split('.').pop().toLowerCase();
+        const _im = {pdf:['fa-file-pdf','#ef4444'],doc:['fa-file-word','#2563eb'],docx:['fa-file-word','#2563eb'],xls:['fa-file-excel','#16a34a'],xlsx:['fa-file-excel','#16a34a'],ppt:['fa-file-powerpoint','#ea580c'],pptx:['fa-file-powerpoint','#ea580c'],zip:['fa-file-archive','#ca8a04'],rar:['fa-file-archive','#ca8a04'],txt:['fa-file-alt','#64748b'],mp4:['fa-file-video','#7c3aed'],mov:['fa-file-video','#7c3aed'],webm:['fa-file-video','#7c3aed']};
+        const [_ico, _bg] = _im[_ext] || ['fa-file', '#0ea5e9'];
+        const _sn = (d.name || '').length > 11 ? (d.name || '').slice(0, 9) + '…' : (d.name || '');
+        const _safe = String(d.name || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        chip.innerHTML = `<div style="width:64px;height:64px;border-radius:10px;background:${_bg};display:flex;align-items:center;justify-content:center;border:2px solid rgba(255,255,255,.2);"><i class="fas ${_ico}" style="color:#fff;font-size:24px;"></i></div>
+            <p style="font-size:9.5px;color:rgba(255,255,255,.7);text-align:center;margin:3px 0 0;width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${_safe}">${_sn}</p>${_rm}`;
+    }
+    chip.dataset.att = '1';
+    return chip;
+}
+/* returns true when the file is uploaded and attached, false when it failed or was cancelled */
+async function uploadCore(file, textareaId, previewId, onProgress, onXhr) {
     const ta = document.getElementById(textareaId);
-    const origPH = ta.placeholder;
-    ta.placeholder = 'Uploading...';
-    ta.disabled    = true;
-
+    if (!ta || !file) return false;
+    // Pasted/blob files often have no filename+extension; give them one from the MIME type
+    // so the server accepts the upload and we can render pasted images inline (not as a link).
+    const mime = file.type || '';
+    const mimeExt = {'image/png':'png','image/jpeg':'jpg','image/jpg':'jpg','image/gif':'gif','image/webp':'webp','image/bmp':'bmp','image/svg+xml':'svg'};
+    let uploadFile = file;
+    if (!(file.name || '').includes('.') && mimeExt[mime]) uploadFile = new File([file], 'pasted-' + Date.now() + '.' + mimeExt[mime], { type: mime });
+    const pEl = previewId ? document.getElementById(previewId) : null;
+    let chip = null;
+    if (pEl) {
+        pEl.style.display = 'flex';
+        chip = upChip(uploadFile, mime.startsWith('image/'));
+        pEl.appendChild(chip);
+        attRefreshOverflow(pEl);
+    }
+    _upBusy[textareaId] = (_upBusy[textareaId] || 0) + 1;
+    let ok = false;
     try {
         const fd = new FormData();
-        fd.append('file', file);
+        fd.append('file', uploadFile);
         fd.append('_token', CSRF);
-        const r = await fetch(API_BASE + '/api/upload', { method: 'POST', body: fd, headers: { 'Accept': 'application/json' } });
-        const d = await r.json();
-        if (d.url) {
-            const imgExts = ['jpg','jpeg','png','gif','webp','bmp','svg'];
-            const isImg   = imgExts.includes((d.ext||'').toLowerCase());
-            const tag     = isImg ? `[img]${d.url}[/img]` : `[file name="${d.name}"]${d.url}[/file]`;
-            const attId   = 'att-' + Date.now();
-            if (!_pendingAtts[textareaId]) _pendingAtts[textareaId] = [];
-            _pendingAtts[textareaId].push({ id: attId, tag });
-
-            const pEl = previewId ? document.getElementById(previewId) : null;
-            if (pEl) {
-                pEl.style.display = 'flex';
-                const chip = document.createElement('div');
-                chip.id = attId;
-                chip.style.cssText = 'position:relative;flex-shrink:0;';
-                const _rmBtn = `<button type="button" onclick="removeAttachment('${textareaId}','${attId}','${previewId}')" style="position:absolute;top:-6px;right:-6px;width:18px;height:18px;border-radius:50%;background:#ef4444;border:none;color:#fff;font-size:13px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;line-height:1;">&times;</button>`;
-                if (isImg) {
-                    chip.innerHTML = `<img src="${d.url}" style="width:64px;height:64px;object-fit:cover;border-radius:10px;border:2px solid rgba(14,165,233,.35);display:block;">${_rmBtn}`;
-                } else {
-                    const _ext = (d.name||'').split('.').pop().toLowerCase();
-                    const _im = {pdf:['fa-file-pdf','#ef4444'],doc:['fa-file-word','#2563eb'],docx:['fa-file-word','#2563eb'],xls:['fa-file-excel','#16a34a'],xlsx:['fa-file-excel','#16a34a'],ppt:['fa-file-powerpoint','#ea580c'],pptx:['fa-file-powerpoint','#ea580c'],zip:['fa-file-archive','#ca8a04'],rar:['fa-file-archive','#ca8a04'],txt:['fa-file-alt','#64748b']};
-                    const [_ico,_bg] = _im[_ext]||['fa-file','#0ea5e9'];
-                    const _sn = (d.name||'').length>11?(d.name||'').slice(0,9)+'…':(d.name||'');
-                    const _safe = String(d.name||'').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-                    chip.innerHTML = `<div style="width:64px;height:64px;border-radius:10px;background:${_bg};display:flex;align-items:center;justify-content:center;border:2px solid rgba(255,255,255,.2);"><i class="fas ${_ico}" style="color:#fff;font-size:24px;"></i></div>
-                        <p style="font-size:9.5px;color:rgba(255,255,255,.7);text-align:center;margin:3px 0 0;width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${_safe}">${_sn}</p>${_rmBtn}`;
-                }
-                chip.dataset.att = '1';
-                pEl.appendChild(chip);
-                attRefreshOverflow(pEl);
-            }
+        const d = await xhrUpload(fd, function (l, t) { upChipProgress(chip, l, t); if (onProgress) onProgress(l, t); }, function (x) {
+            const c = chip && chip.querySelector('[data-cancel]');
+            if (c) c.onclick = function () { x.abort(); };
+            if (onXhr) onXhr(x);
+        });
+        if (!d.url) throw new Error('no url');
+        const imgExts = ['jpg','jpeg','png','gif','webp','bmp','svg'];
+        const isImg = mime.startsWith('image/') || imgExts.includes((d.ext || '').toLowerCase());
+        const tag = isImg ? `[img]${d.url}[/img]` : `[file name="${d.name}"]${d.url}[/file]`;
+        const attId = 'att-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+        if (!_pendingAtts[textareaId]) _pendingAtts[textareaId] = [];
+        _pendingAtts[textareaId].push({ id: attId, tag });
+        if (pEl) {
+            const real = doneChip(d, attId, textareaId, previewId, isImg);
+            if (chip && chip.parentNode === pEl) pEl.replaceChild(real, chip); else pEl.appendChild(real);
+            chip = null;
+            attRefreshOverflow(pEl);
         }
-    } catch(e) {
-        showToast('Upload failed. Please try again.');
+        ok = true;
+    } catch (e) {
+        if (!e || !e.aborted) { if (window.showToast) showToast('Upload failed. Please try again.'); console.error('Upload failed', e); }
     } finally {
-        ta.placeholder = origPH;
-        ta.disabled    = false;
-        ta.focus();
+        _upBusy[textareaId] = Math.max(0, (_upBusy[textareaId] || 1) - 1);
+        if (chip && chip.parentNode) chip.parentNode.removeChild(chip);
+        if (pEl) { attRefreshOverflow(pEl); if (!pEl.children.length) pEl.style.display = 'none'; }
     }
+    return ok;
+}
+async function uploadOneAndInsert(file, textareaId, previewId) {
+    await uploadCore(file, textareaId, previewId);
+    const ta = document.getElementById(textareaId);
+    if (ta) ta.focus();
 }
 
 window.removeAttachment = function(textareaId, attId, previewId) {
@@ -3000,64 +3098,10 @@ window.removeAttachment = function(textareaId, attId, previewId) {
     if (pEl && !pEl.children.length) pEl.style.display = 'none';
 };
 
-window.uploadFileDirect = async function(file, textareaId, previewId) {
-    const ta = document.getElementById(textareaId);
-    if (!ta || !file) return;
-    // Pasted/blob files often have no filename+extension; give them one from the MIME type
-    // so the server accepts the upload and we can render pasted images inline (not as a link).
-    const mime = file.type || '';
-    const mimeExt = {'image/png':'png','image/jpeg':'jpg','image/jpg':'jpg','image/gif':'gif','image/webp':'webp','image/bmp':'bmp','image/svg+xml':'svg'};
-    const hasExt = (file.name || '').includes('.');
-    let uploadFile = file;
-    if (!hasExt && mimeExt[mime]) {
-        uploadFile = new File([file], 'pasted-' + Date.now() + '.' + mimeExt[mime], { type: mime });
-    }
-    const isImageMime = mime.startsWith('image/');
-    const origPH = ta.placeholder;
-    ta.placeholder = 'Uploading...';
-    ta.disabled = true;
-    try {
-        const fd = new FormData();
-        fd.append('file', uploadFile);
-        fd.append('_token', CSRF);
-        const r = await fetch(API_BASE + '/api/upload', { method: 'POST', body: fd, headers: { 'Accept': 'application/json' } });
-        const d = await r.json();
-        if (d.url) {
-            const imgExts = ['jpg','jpeg','png','gif','webp','bmp','svg'];
-            const isImg = isImageMime || imgExts.includes((d.ext||'').toLowerCase());
-            const tag = isImg ? `[img]${d.url}[/img]` : `[file name="${d.name}"]${d.url}[/file]`;
-            const attId = 'att-' + Date.now() + '-' + Math.random().toString(36).slice(2,7);
-            if (!_pendingAtts[textareaId]) _pendingAtts[textareaId] = [];
-            _pendingAtts[textareaId].push({ id: attId, tag });
-            const pEl = previewId ? document.getElementById(previewId) : null;
-            if (pEl) {
-                pEl.style.display = 'flex';
-                const chip = document.createElement('div');
-                chip.id = attId;
-                chip.style.cssText = 'position:relative;flex-shrink:0;';
-                const _rmBtn2 = `<button type="button" onclick="removeAttachment('${textareaId}','${attId}','${previewId}')" style="position:absolute;top:-6px;right:-6px;width:18px;height:18px;border-radius:50%;background:#ef4444;border:none;color:#fff;font-size:13px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;line-height:1;">&times;</button>`;
-                if (isImg) {
-                    chip.innerHTML = `<img src="${d.url}" style="width:64px;height:64px;object-fit:cover;border-radius:10px;border:2px solid rgba(14,165,233,.35);display:block;">${_rmBtn2}`;
-                } else {
-                    const _ext2 = (d.name||'').split('.').pop().toLowerCase();
-                    const _im2 = {pdf:['fa-file-pdf','#ef4444'],doc:['fa-file-word','#2563eb'],docx:['fa-file-word','#2563eb'],xls:['fa-file-excel','#16a34a'],xlsx:['fa-file-excel','#16a34a'],ppt:['fa-file-powerpoint','#ea580c'],pptx:['fa-file-powerpoint','#ea580c'],zip:['fa-file-archive','#ca8a04'],rar:['fa-file-archive','#ca8a04'],txt:['fa-file-alt','#64748b']};
-                    const [_ico2,_bg2] = _im2[_ext2]||['fa-file','#0ea5e9'];
-                    const _sn2 = (d.name||'').length>11?(d.name||'').slice(0,9)+'…':(d.name||'');
-                    const _safe2 = String(d.name||'').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-                    chip.innerHTML = `<div style="width:64px;height:64px;border-radius:10px;background:${_bg2};display:flex;align-items:center;justify-content:center;border:2px solid rgba(255,255,255,.2);"><i class="fas ${_ico2}" style="color:#fff;font-size:24px;"></i></div>
-                        <p style="font-size:9.5px;color:rgba(255,255,255,.7);text-align:center;margin:3px 0 0;width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${_safe2}">${_sn2}</p>${_rmBtn2}`;
-                }
-                chip.dataset.att = '1';
-                pEl.appendChild(chip);
-                attRefreshOverflow(pEl);
-            }
-        }
-    } catch(e) { console.error('Upload failed', e); }
-    finally {
-        ta.placeholder = origPH;
-        ta.disabled = false;
-        ta.focus();
-    }
+window.uploadFileDirect = async function(file, textareaId, previewId, onProgress, onXhr) {
+    const ok = await uploadCore(file, textareaId, previewId, onProgress, onXhr);
+    if (!onProgress) { const ta = document.getElementById(textareaId); if (ta) ta.focus(); }
+    return ok;
 };
 
 window.getAttachmentTags = function(textareaId) {

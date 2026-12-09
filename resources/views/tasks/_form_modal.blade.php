@@ -1302,7 +1302,7 @@
         _ntAtt = (list || []).map(function(a) {
             var ext = (a.name || a.url || '').split('.').pop().toLowerCase();
             var isImage = /^(jpe?g|png|gif|webp|svg)$/.test(ext);
-            return { name: a.name || a.url.split('/').pop(), url: a.url, isImage: isImage, ext: ext, uploading: false };
+            return { name: a.name || a.url.split('/').pop(), url: a.url, isImage: isImage, ext: ext, uploading: false, fileOnly: !!a.file };
         });
         ntRenderAttachments();
     };
@@ -1390,7 +1390,7 @@
         var taNow = document.getElementById('nt-desc-ta');
         var curDesc = taNow ? taNow.value : '';
         var tags = _ntAtt.filter(function(a){ return a.url && curDesc.indexOf(a.url) === -1; }).map(function(a){
-            return a.isImage ? '[img]'+a.url+'[/img]' : '[file name="'+a.name+'"]'+a.url+'[/file]';
+            return (a.isImage && !a.fileOnly) ? '[img]'+a.url+'[/img]' : '[file name="'+a.name+'"]'+a.url+'[/file]';
         }).join('\n');
         if (tags && taNow) {
             // native write: the editor must not redraw while the form is being sent
@@ -1723,9 +1723,11 @@
             if (rm) {
                 var w = rm.parentNode, url = w.getAttribute('data-url');
                 w.parentNode.removeChild(w);
-                for (var i = 0; i < _ntAtt.length; i++) { if (_ntAtt[i].url === url) { _ntAtt.splice(i, 1); break; } }
+                // only the box loses it: the file stays in the Files list and is saved as an attachment card, not inline
+                for (var i = 0; i < _ntAtt.length; i++) { if (_ntAtt[i].url === url) { _ntAtt[i].fileOnly = true; break; } }
                 ntRenderAttachments();
                 ntEdSync();
+                ntSaveDraft();
                 return;
             }
             var im = e.target.tagName === 'IMG' && e.target.parentNode.classList.contains('nt-ed-img') ? e.target : null;

@@ -994,6 +994,7 @@ window.cpSend = async function() {
         return;
     }
 
+    if (window.uploadGuard && uploadGuard('cp-textarea')) return;       // a file is still going up: it would be left out
     if (!text && !attachTags) return;
     if (msgTooLong((attachTags ? attachTags.length + 1 : 0) + text.length)) return;   // nothing cleared yet, so nothing is lost
     ta.value = ''; ta.style.height = 'auto';
@@ -1010,7 +1011,7 @@ window.cpSend = async function() {
 
     _inner.insertAdjacentHTML('beforeend', bubble({isMine:true, name:'Me', avatar:'', text:fullText, time:timeStr, showName:false, parentPreview: replyPreview, parentId: replyToId}));
     const _echo = _inner.lastElementChild;
-    if (_echo) { _echo.dataset.local = '1'; _echo.dataset.echoText = fullText; }   // lets the poll recognise it instead of adding it twice
+    if (_echo) { _echo.dataset.local = '1'; _echo.dataset.echoText = fullText; if (window.markSending) markSending(_echo); }   // lets the poll recognise it instead of adding it twice
     el.scrollTop = el.scrollHeight;
     _cpMsgCount++;
     _cpSending = true;

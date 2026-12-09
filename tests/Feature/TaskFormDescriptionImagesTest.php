@@ -64,4 +64,16 @@ class TaskFormDescriptionImagesTest extends TestCase
         // the upload does not depend on the placeholder
         $this->assertStringContainsString('} catch (e) { ph = null; }', $html);
     }
+
+    public function test_the_x_on_a_picture_in_the_box_only_leaves_the_box_and_the_file_stays_attached(): void
+    {
+        $html = $this->page();
+
+        // the x marks the attachment "file only" instead of dropping it from the Files list
+        $this->assertStringContainsString('_ntAtt[i].fileOnly = true;', $html);
+        // on save such a picture is written as a [file] card, not as an inline [img] in the text
+        $this->assertStringContainsString("(a.isImage && !a.fileOnly) ? '[img]'", $html);
+        // and the task panel draws a [file] that is a picture as a picture card in Files
+        $this->assertStringContainsString('a picture kept as an attachment', $html);
+    }
 }
