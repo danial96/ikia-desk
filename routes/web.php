@@ -112,6 +112,11 @@ Route::middleware('auth')->group(function () {
     Route::get('/permissions', [PermissionController::class, 'index'])->name('permissions.index');
     Route::post('/permissions/{employee}', [PermissionController::class, 'update'])->name('permissions.update');
 
+    // Resumable uploads for the website (chats and task comments): a file goes up in pieces and can carry on after a reload
+    Route::post('/api/upload/chunk', [\App\Http\Controllers\UploadChunkController::class, 'store'])->name('upload.chunk');
+    Route::get('/api/upload/chunk/{id}', [\App\Http\Controllers\UploadChunkController::class, 'status'])->name('upload.chunk.status');
+    Route::delete('/api/upload/chunk/{id}', [\App\Http\Controllers\UploadChunkController::class, 'destroy'])->name('upload.chunk.cancel');
+
     // JSON API shared with the mobile app (routes/shared_api.php); same /api/... paths as ever
     Route::prefix('api')->group(base_path('routes/shared_api.php'));
 

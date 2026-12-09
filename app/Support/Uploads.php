@@ -9,6 +9,12 @@ namespace App\Support;
  */
 class Uploads
 {
+    /** Internal team tool: block only what is dangerous to serve back, instead of an allowlist that keeps missing real work files. */
+    public const BLOCKED_EXT = ['exe','bat','cmd','com','msi','scr','dll','sh','bin','apk','jar','js','mjs','vbs','ps1','php','phtml','php3','php4','php5','cgi','pl','py','asp','aspx','jsp'];
+
+    /** Largest single upload, in bytes (same 50 MB the one-shot /api/upload allows). */
+    public const MAX_BYTES = 52428800;
+
     public static function path(string $relative = ''): string
     {
         $relative = ltrim($relative, '/');

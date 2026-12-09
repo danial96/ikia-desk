@@ -2968,24 +2968,114 @@ window.uploadAndInsert = async function(textareaId, fileInputId, previewId) {
    Every file picked / dropped / pasted gets a chip in the attach row at once, with a bar and a % that fill while it
    uploads (a big video can take minutes), and a x to cancel. Sending is held back until the uploads are done. */
 const _upBusy = {};
-window.uploadsBusy = function (textareaId) { return (_upBusy[textareaId] || 0) > 0; };
+window.uploadsBusy = function (textareaId) {
+    if ((_upBusy[textareaId] || 0) > 0) return true;
+    const here = ctxNow(textareaId);
+    for (const r of _resumed.values()) if (r.textareaId === textareaId && r.ctx === here) return true;
+    return false;
+};
 window.uploadGuard = function (textareaId) {
     if (!window.uploadsBusy(textareaId)) return false;
     if (window.showToast) showToast('Still uploading. Send it when the bar is full.');
     return true;
 };
-function xhrUpload(fd, onProgress, onXhr) {
+/* ── resumable (chunked) upload ──
+   A file goes up in 1 MB pieces under an id. While it uploads, a copy of the file and where it was going (which chat /
+   task) is kept in IndexedDB, so after a reload the upload carries on from the pieces the server already has and the
+   finished file lands in the same attach row. The x stops it for good and throws away what was sent. */
+const CHUNK = 1024 * 1024;
+const PREVIEW_OF = { 'chat-textarea': 'chat-attach-preview', 'cp-textarea': 'cp-attach-preview', 'tp-comment-text': 'tp-attach-preview' };
+const _resumed = new Map();     // uploads picked up again after a reload: id -> record
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function ctxNow(textareaId) {            // which chat / task this attach row belongs to right now
+    try {
+        let v = null;
+        if (textareaId === 'tp-comment-text') v = window.tpCurrentTaskId ? tpCurrentTaskId() : null;
+        else if (textareaId === 'chat-textarea') v = typeof _activeConvId !== 'undefined' ? _activeConvId : null;
+        else if (textareaId === 'cp-textarea') v = typeof _cpActiveConvId !== 'undefined' ? _cpActiveConvId : null;
+        return v ? textareaId + ':' + v : '';
+    } catch (e) { return ''; }
+}
+const UPDB = (function () {
+    let p = null;
+    const open = () => p || (p = new Promise(function (res, rej) {
+        try {
+            const r = indexedDB.open('ikia-uploads', 1);
+            r.onupgradeneeded = () => r.result.createObjectStore('u', { keyPath: 'id' });
+            r.onsuccess = () => res(r.result);
+            r.onerror = () => rej(r.error);
+        } catch (e) { rej(e); }
+    }));
+    const tx = (mode, fn) => open().then(db => new Promise(function (res, rej) {
+        const t = db.transaction('u', mode), out = fn(t.objectStore('u'));
+        t.oncomplete = () => res(out && out.result);
+        t.onerror = () => rej(t.error);
+        t.onabort = () => rej(t.error);
+    }));
+    return {
+        put: r => tx('readwrite', s => s.put(r)).catch(() => {}),
+        del: id => tx('readwrite', s => s.delete(id)).catch(() => {}),
+        all: () => tx('readonly', s => s.getAll()).then(v => v || []).catch(() => []),
+    };
+})();
+function sendChunk(rec, index, total, part, ctl, onLoaded) {
     return new Promise(function (resolve, reject) {
+        const fd = new FormData();
+        fd.append('_token', CSRF); fd.append('id', rec.id); fd.append('index', index); fd.append('total', total);
+        fd.append('name', rec.name); fd.append('size', rec.size); fd.append('type', rec.type || ''); fd.append('chunk', part, 'part');
         const x = new XMLHttpRequest();
-        x.open('POST', API_BASE + '/api/upload');
+        x.open('POST', API_BASE + '/api/upload/chunk');
         x.setRequestHeader('Accept', 'application/json');
-        x.upload.onprogress = function (e) { if (e.lengthComputable && onProgress) onProgress(e.loaded, e.total); };
-        x.onload = function () { try { resolve(JSON.parse(x.responseText)); } catch (e) { reject(new Error('bad response')); } };
+        x.upload.onprogress = function (e) { if (e.lengthComputable) onLoaded(e.loaded); };
+        x.onload = function () {
+            let d = null; try { d = JSON.parse(x.responseText); } catch (e) {}
+            if (x.status >= 200 && x.status < 300 && d) return resolve(d);
+            const msg = d && (d.error || (d.errors && Object.values(d.errors)[0] && Object.values(d.errors)[0][0]));
+            const er = new Error(msg || ('http ' + x.status));
+            er.fatal = x.status >= 400 && x.status < 500;      // refused (type, size, session): trying again will not help
+            reject(er);
+        };
         x.onerror = function () { reject(new Error('network')); };
         x.onabort = function () { const er = new Error('aborted'); er.aborted = true; reject(er); };
-        if (onXhr) onXhr(x);
+        ctl.xhr = x;
         x.send(fd);
     });
+}
+/* uploads every piece the server does not have yet; resolves with the finished-file JSON */
+async function runChunks(rec, blob, ctl, onProgress, resuming) {
+    const total = Math.max(1, Math.ceil(blob.size / CHUNK));
+    const have = new Set();
+    if (resuming) {
+        try {
+            const st = await fetch(API_BASE + '/api/upload/chunk/' + rec.id, { headers: { 'Accept': 'application/json' } }).then(r => r.json());
+            (st.received || []).forEach(i => have.add(i));
+        } catch (e) {}
+        if (have.size >= total) have.delete(total - 1);      // all there but never joined: send the last one again so the server finishes it
+    }
+    let sent = 0;
+    have.forEach(i => { sent += Math.min(CHUNK, blob.size - i * CHUNK); });
+    onProgress(sent, blob.size);
+    let d = null;
+    for (let i = 0; i < total; i++) {
+        if (have.has(i)) continue;
+        const part = blob.slice(i * CHUNK, Math.min(blob.size, (i + 1) * CHUNK));
+        for (let attempt = 1; ; attempt++) {
+            if (ctl.cancelled) { const er = new Error('aborted'); er.aborted = true; throw er; }
+            try { d = await sendChunk(rec, i, total, part, ctl, l => onProgress(sent + l, blob.size)); break; }
+            catch (e) { if (e.aborted || e.fatal || attempt >= 4) throw e; await sleep(700 * attempt); }
+        }
+        sent += part.size;
+        onProgress(sent, blob.size);
+    }
+    if (!d || !d.done) throw new Error('not finished');
+    return d;
+}
+function cancelRec(rec, ctl) {
+    ctl.cancelled = true;
+    if (ctl.xhr) { try { ctl.xhr.abort(); } catch (e) {} }
+    fetch(API_BASE + '/api/upload/chunk/' + rec.id, { method: 'DELETE', headers: { 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json' } }).catch(() => {});
+    UPDB.del(rec.id);
+    _resumed.delete(rec.id);
 }
 const fmtBytes = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 function upChip(file, isImage) {
@@ -3029,6 +3119,22 @@ function doneChip(d, attId, textareaId, previewId, isImg) {
     chip.dataset.att = '1';
     return chip;
 }
+/* the finished file becomes a chip in the attach row and joins what the next Send carries */
+function attachUploaded(d, mime, textareaId, previewId, pending) {
+    const pEl = previewId ? document.getElementById(previewId) : null;
+    const imgExts = ['jpg','jpeg','png','gif','webp','bmp','svg'];
+    const isImg = (mime || '').startsWith('image/') || imgExts.includes((d.ext || '').toLowerCase());
+    const tag = isImg ? `[img]${d.url}[/img]` : `[file name="${d.name}"]${d.url}[/file]`;
+    const attId = 'att-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+    if (!_pendingAtts[textareaId]) _pendingAtts[textareaId] = [];
+    _pendingAtts[textareaId].push({ id: attId, tag });
+    if (pEl) {
+        const real = doneChip(d, attId, textareaId, previewId, isImg);
+        if (pending && pending.parentNode === pEl) pEl.replaceChild(real, pending); else pEl.appendChild(real);
+        pEl.style.display = 'flex';
+        attRefreshOverflow(pEl);
+    }
+}
 /* returns true when the file is uploaded and attached, false when it failed or was cancelled */
 async function uploadCore(file, textareaId, previewId, onProgress, onXhr) {
     const ta = document.getElementById(textareaId);
@@ -3047,40 +3153,91 @@ async function uploadCore(file, textareaId, previewId, onProgress, onXhr) {
         pEl.appendChild(chip);
         attRefreshOverflow(pEl);
     }
+    const rec = {
+        id: 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10), uid: window.ME_ID || 0,
+        textareaId, ctx: ctxNow(textareaId), name: uploadFile.name, type: uploadFile.type || '', size: uploadFile.size,
+        blob: uploadFile, created: Date.now(),
+    };
+    const ctl = { cancelled: false, xhr: null };
+    const stop = function () { cancelRec(rec, ctl); };
+    const cbtn = chip && chip.querySelector('[data-cancel]');
+    if (cbtn) cbtn.onclick = stop;
+    if (onXhr) onXhr({ abort: stop });
     _upBusy[textareaId] = (_upBusy[textareaId] || 0) + 1;
     let ok = false;
     try {
-        const fd = new FormData();
-        fd.append('file', uploadFile);
-        fd.append('_token', CSRF);
-        const d = await xhrUpload(fd, function (l, t) { upChipProgress(chip, l, t); if (onProgress) onProgress(l, t); }, function (x) {
-            const c = chip && chip.querySelector('[data-cancel]');
-            if (c) c.onclick = function () { x.abort(); };
-            if (onXhr) onXhr(x);
-        });
-        if (!d.url) throw new Error('no url');
-        const imgExts = ['jpg','jpeg','png','gif','webp','bmp','svg'];
-        const isImg = mime.startsWith('image/') || imgExts.includes((d.ext || '').toLowerCase());
-        const tag = isImg ? `[img]${d.url}[/img]` : `[file name="${d.name}"]${d.url}[/file]`;
-        const attId = 'att-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
-        if (!_pendingAtts[textareaId]) _pendingAtts[textareaId] = [];
-        _pendingAtts[textareaId].push({ id: attId, tag });
-        if (pEl) {
-            const real = doneChip(d, attId, textareaId, previewId, isImg);
-            if (chip && chip.parentNode === pEl) pEl.replaceChild(real, chip); else pEl.appendChild(real);
-            chip = null;
-            attRefreshOverflow(pEl);
-        }
+        await UPDB.put(rec);                       // kept until it is finished, so a reload can pick it up
+        const d = await runChunks(rec, uploadFile, ctl, function (l, t) { upChipProgress(chip, l, t); if (onProgress) onProgress(l, t); }, false);
+        attachUploaded(d, mime, textareaId, previewId, chip);
+        chip = null;
         ok = true;
     } catch (e) {
-        if (!e || !e.aborted) { if (window.showToast) showToast('Upload failed. Please try again.'); console.error('Upload failed', e); }
+        if (!e || !e.aborted) {
+            fetch(API_BASE + '/api/upload/chunk/' + rec.id, { method: 'DELETE', headers: { 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json' } }).catch(() => {});
+            if (window.showToast) showToast(e && e.fatal && e.message && e.message !== 'network' ? e.message : 'Upload failed. Please try again.');
+            console.error('Upload failed', e);
+        }
     } finally {
+        UPDB.del(rec.id);
         _upBusy[textareaId] = Math.max(0, (_upBusy[textareaId] || 1) - 1);
         if (chip && chip.parentNode) chip.parentNode.removeChild(chip);
         if (pEl) { attRefreshOverflow(pEl); if (!pEl.children.length) pEl.style.display = 'none'; }
     }
     return ok;
 }
+/* After a reload: pick up every upload that was still going, finish it, and put it in the attach row it was meant for. */
+const _waiting = [];
+function deliverWaiting() {
+    for (let i = _waiting.length - 1; i >= 0; i--) {
+        const r = _waiting[i], pid = PREVIEW_OF[r.textareaId];
+        if (document.getElementById(r.textareaId) && document.getElementById(pid) && r.ctx === ctxNow(r.textareaId)) {
+            attachUploaded(r.result, r.type, r.textareaId, pid, null);
+            UPDB.del(r.id);
+            _waiting.splice(i, 1);
+        }
+    }
+    if (!_waiting.length && window._upWaitTimer) { clearInterval(window._upWaitTimer); window._upWaitTimer = null; }
+}
+async function resumeOne(r) {
+    const ctl = { cancelled: false, xhr: null }, pid = PREVIEW_OF[r.textareaId];
+    let chip = null;
+    _resumed.set(r.id, r);
+    const show = () => {         // progress tile, only while this chat / task is the one on screen
+        const pEl = document.getElementById(pid);
+        if (chip && !chip.isConnected) chip = null;
+        if (!chip && pEl && r.ctx === ctxNow(r.textareaId)) {
+            chip = upChip(r.blob, /^image\//.test(r.type || ''));
+            chip.querySelector('[data-cancel]').onclick = () => cancelRec(r, ctl);
+            pEl.style.display = 'flex'; pEl.appendChild(chip); attRefreshOverflow(pEl);
+        }
+    };
+    try {
+        const d = await runChunks(r, r.blob, ctl, function (l, t) { show(); upChipProgress(chip, l, t); }, true);
+        r.result = d; r.blob = null;
+        if (chip && chip.parentNode) chip.parentNode.removeChild(chip);
+        _resumed.delete(r.id);
+        _waiting.push(r);
+        UPDB.put(r);
+        deliverWaiting();
+        if (_waiting.length && !window._upWaitTimer) window._upWaitTimer = setInterval(deliverWaiting, 2000);
+    } catch (e) {
+        _resumed.delete(r.id);
+        if (chip && chip.parentNode) chip.parentNode.removeChild(chip);
+        if (!e || !e.aborted) { UPDB.del(r.id); fetch(API_BASE + '/api/upload/chunk/' + r.id, { method: 'DELETE', headers: { 'X-CSRF-TOKEN': CSRF, 'Accept': 'application/json' } }).catch(() => {}); if (window.showToast) showToast('An upload could not be finished: ' + (r.name || 'file')); }
+    }
+}
+async function resumeUploads() {
+    const recs = (await UPDB.all()).filter(r => r.uid === (window.ME_ID || 0));
+    for (const r of recs) {
+        if (Date.now() - r.created > 24 * 3600 * 1000 || !PREVIEW_OF[r.textareaId]) { UPDB.del(r.id); continue; }
+        if (_resumed.has(r.id) || _waiting.some(w => w.id === r.id)) continue;
+        if (r.result) { _waiting.push(r); continue; }            // finished before the reload, just not placed yet
+        if (r.blob) resumeOne(r); else UPDB.del(r.id);
+    }
+    if (_waiting.length) { deliverWaiting(); if (_waiting.length && !window._upWaitTimer) window._upWaitTimer = setInterval(deliverWaiting, 2000); }
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(resumeUploads, 1200));
+else setTimeout(resumeUploads, 1200);
 async function uploadOneAndInsert(file, textareaId, previewId) {
     await uploadCore(file, textareaId, previewId);
     const ta = document.getElementById(textareaId);

@@ -501,8 +501,7 @@ Route::post('/upload', function (\Illuminate\Http\Request $request) {
         // Internal team tool (Bitrix replacement) — people attach all sorts of work files
         // (xml exports, html reports, etc.), so block only what's actually dangerous to
         // serve back rather than maintaining an allowlist that keeps missing legitimate types.
-        $blocked  = ['exe','bat','cmd','com','msi','scr','dll','sh','bin','apk','jar','js','mjs','vbs','ps1','php','phtml','php3','php4','php5','cgi','pl','py','asp','aspx','jsp'];
-        if (in_array($ext, $blocked)) return response()->json(['error'=>'File type not allowed.'],422);
+        if (in_array($ext, \App\Support\Uploads::BLOCKED_EXT)) return response()->json(['error'=>'File type not allowed.'],422);
         $filename = 'up_' . uniqid() . '.' . $ext;
 
         $uploadPath = \App\Support\Uploads::path();

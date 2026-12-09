@@ -2203,6 +2203,7 @@ window.tpSubmitComment=function(taskId, opts){
 // window-level function like this one. Without it, tgt.send() for 'tp-comment-text' silently
 // no-ops every time (typeof _currentTaskId is 'undefined' from that other scope), so a dropped
 // file just sits as a pending attachment instead of actually sending.
+window.tpCurrentTaskId = function () { return _currentTaskId; };
 window.tpSubmitCurrentComment = function () { if (_currentTaskId) return tpSubmitComment(_currentTaskId, { noEcho: true }); };
 
 /* ─── reply / like / more menu for a comment (Bitrix style) ────── */

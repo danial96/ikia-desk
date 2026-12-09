@@ -190,4 +190,10 @@ return [
             'New: files and videos you send in chats and task comments show a progress bar while they upload, then "Sending…" until they are delivered. You can cancel an upload with the x.',
         ],
     ],
+    [
+        'id' => 30, 'date' => '2026-12-09',
+        'items' => [
+            'New: a file or video you are uploading in a chat or task comment keeps uploading if you reload the page. When it is done it appears in the same box, ready to send. The x on it stops it for good.',
+        ],
+    ],
 ];
