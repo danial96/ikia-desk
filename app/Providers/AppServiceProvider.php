@@ -27,15 +27,17 @@ class AppServiceProvider extends ServiceProvider
         User::updated(function (User $user) {
             if ($user->wasChanged('password')) $user->apiTokens()->delete();
             // Bust short-lived employee caches so the mention dropdown / rail reflect the change promptly.
-            if ($user->wasChanged(['name', 'avatar', 'is_active', 'position', 'first_name', 'last_name'])) {
+            if ($user->wasChanged(['name', 'avatar', 'is_active', 'position', 'first_name', 'last_name', 'role', 'permissions'])) {
                 Cache::forget('active_employees_full_list');
                 Cache::forget('active_employees_list');
+                Cache::forget('owner_candidate_ids');
             }
         });
 
         User::created(function () {
             Cache::forget('active_employees_full_list');
             Cache::forget('active_employees_list');
+            Cache::forget('owner_candidate_ids');
         });
 
         View::composer('layouts.app', function ($view) {

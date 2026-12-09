@@ -159,8 +159,7 @@ class TaskController extends Controller
     public function store(Request $request)
     {
         $user = Auth::user();
-        $hasPermission = $user->isAdmin() || ($user->permissions && !empty($user->permissions['create_tasks']));
-        if (!$hasPermission) {
+        if (!$user->canCreateTasks()) {
             abort(403, 'You do not have permission to create tasks.');
         }
 
@@ -549,6 +548,59 @@ class TaskController extends Controller
         // someone who just took themselves off may have no other way into the task: tell the page to close it
         $left = $action === 'removed' && $uid === (int) $user->id && !$task->fresh()->canBeOpenedBy($user);
         return response()->json(['success' => true, 'action' => $action, 'left' => $left]);
+    }
+
+    /**
+     * Hand the task's ownership (created_by) to someone else. Only the current owner or a super admin may do it, and only to an
+     * active person who is allowed to create tasks. Everything else on the task stays as it is; the outgoing owner stays on
+     * as an observer (unless they are already the responsible person or a participant) so the task doesn't vanish from them.
+     */
+    public function changeOwner(Request $request, Task $task)
+    {
+        $user = Auth::user();
+        if (!$user->isSuperAdmin() && (int) $task->created_by !== (int) $user->id) {
+            return response()->json(['success' => false, 'message' => 'Only the task owner or a super admin can hand over ownership.'], 403);
+        }
+        $request->validate(['user_id' => 'required|integer|exists:users,id']);
+
+        $new = User::findOrFail((int) $request->user_id);
+        if (!$new->is_active || !$new->canCreateTasks()) {
+            return response()->json(['success' => false, 'message' => $new->name . ' cannot own tasks (needs the create-tasks permission).'], 422);
+        }
+        $oldId = (int) $task->created_by;
+        if ($oldId === (int) $new->id) {
+            return response()->json(['success' => false, 'message' => $new->name . ' is already the owner.'], 422);
+        }
+        $old = $oldId ? User::find($oldId) : null;
+
+        $task->update(['created_by' => $new->id]);
+        $task->observers()->detach($new->id);          // the owner no longer needs an observer seat
+
+        $addedObserver = false;
+        if ($old
+            && (int) $task->assigned_to !== (int) $old->id
+            && !$task->members()->where('user_id', $old->id)->exists()
+            && !$task->observers()->where('user_id', $old->id)->exists()) {
+            $task->observers()->attach($old->id);
+            $addedObserver = true;
+        }
+
+        $task->logActivity($user, 'changed owner', null, $old?->name, $new->name);
+        if ($addedObserver) $task->logActivity($user, 'added observer', null, null, $old->name);
+
+        Notification::notify([$new->id], $user, 'task_owner', $task,
+            $user->name . ' made you the owner of "' . $task->title . '"');
+        $others = array_diff($this->taskInterestedIds($task->fresh()), [$new->id]);
+        if ($others) {
+            Notification::notify($others, $user, 'task_owner', $task,
+                $user->name . ' made ' . $new->name . ' the owner of "' . $task->title . '"');
+        }
+
+        return response()->json([
+            'success'  => true,
+            'owner'    => ['id' => $new->id, 'name' => $new->name, 'avatar' => $new->avatar_url],
+            'observer' => $addedObserver,
+        ]);
     }
 
     private function taskInterestedIds(Task $task): array

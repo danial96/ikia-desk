@@ -4106,6 +4106,7 @@ function notifTypeIcon(type) {
         task_status:      {icon:'fa-arrows-rotate', bg:'#fef9c3',col:'#ca8a04'},
         task_participant: {icon:'fa-users',          bg:'#ede9fe',col:'#7c3aed'},
         task_observer:    {icon:'fa-eye',            bg:'#f0fdf4',col:'#15803d'},
+        task_owner:       {icon:'fa-user-shield',    bg:'#fef3c7',col:'#b45309'},
         task_deadline:    {icon:'fa-calendar-days', bg:'#fff1f2',col:'#be123c'},
     };
     const t = map[type] || {icon:'fa-bell',bg:'#f1f5f9',col:'#475569'};

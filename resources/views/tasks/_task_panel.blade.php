@@ -69,7 +69,7 @@
 .tp-btn-ghost { background:#fff; border:1px solid #d8dde1; color:#333; font-weight:500; }
 .tp-btn-ghost:hover { background:#f4f6f7; }
 
-.tp-side-btn{width:44px;height:30px;border-radius:15px;background:#2b8fd6;border:none;color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;font-size:13px;box-shadow:0 1px 4px rgba(0,0,0,.2);transition:background .15s;}
+.tp-side-btn{width:44px;height:30px;border-radius:15px 0 0 15px;background:#2b8fd6;border:none;color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0 0 0 4px;font-size:13px;box-shadow:-2px 1px 4px rgba(0,0,0,.2);transition:background .15s;}
 .tp-side-btn:hover{background:#1f7dc0;}
 
 /* Phones/tablets: stack the two columns so the 660px detail column fits */
@@ -1102,6 +1102,19 @@ function renderAssigneeBlock(assignee, taskId, employees) {
             </div>
         </div>`);
 }
+window.tpSetOwner=function(taskId,userId){
+    tpToggleDropdown('tp-drop-owner');
+    const cur=window._tpCurrentData||{};
+    const name=((cur.employees||[]).find(e=>e.id===userId)||{}).name||'this person';
+    const iAmOwner=!!(cur.creator&&String(cur.creator.id)===String(ME_LOCAL_ID));
+    if(!confirm('Make '+name+' the owner of this task?'+(iAmOwner?'\n\nYou will stop being the owner and stay on the task as an observer.':''))) return;
+    fetch(TP_TASKS_URL+'/'+taskId+'/owner',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':TP_CSRF,'Accept':'application/json'},body:JSON.stringify({user_id:userId})})
+        .then(r=>r.json()).then(resp=>{
+            if(!resp.success){ showToast(resp.message||'Could not change the owner.'); return; }
+            fetch(TP_LOCAL_URL+'/'+taskId,{headers:{'X-CSRF-TOKEN':TP_CSRF,'Accept':'application/json'}}).then(r=>r.json()).then(d=>{ tpRenderLocal(d); tpRenderLocalFeed(d,taskId); });
+            if (typeof kbUpdateCard === 'function') kbUpdateCard(taskId);
+        }).catch(()=>showToast('Could not change the owner.'));
+};
 window.tpSetAssignee=function(taskId,userId){ tpUpdateField(taskId,'assigned_to',userId,()=>{ fetch(TP_LOCAL_URL+'/'+taskId,{headers:{'X-CSRF-TOKEN':TP_CSRF,'Accept':'application/json'}}).then(r=>r.json()).then(d=>tpRenderLocal(d)); if (typeof kbUpdateCard === 'function') kbUpdateCard(taskId); }); tpToggleDropdown('tp-drop-assignee'); };
 
 /* ─── render Bitrix task ───────────────────────────────── */
@@ -1281,9 +1294,21 @@ function tpRenderLocal(data) {
         </div>`;
 
         /* Creator */
-        const creatorVal = creator
+        const ownerCands = data.canChangeOwner ? employees.filter(e=>(data.ownerCandidates||[]).includes(e.id)) : [];
+        const creatorBase = creator
             ? `<div style="display:flex;align-items:center;gap:9px;">${uAvatar(creator,24)}<span>${esc(creator.name)}</span></div>`
             : `<span style="color:#9ca3af;">—</span>`;
+        const creatorVal = ownerCands.length
+            ? `<div style="position:relative;display:inline-flex;flex-wrap:wrap;">
+                <div onclick="tpToggleDropdown('tp-drop-owner')" title="Change owner" style="display:inline-flex;align-items:center;gap:9px;cursor:pointer;">${creatorBase}<i class="fas fa-chevron-down" style="font-size:9px;color:#b0b5bb;"></i></div>
+                <div id="tp-drop-owner" class="tp-people-dropdown" style="display:none;top:100%;left:0;min-width:240px;z-index:200;">
+                    <input type="text" placeholder="Make owner…" oninput="tpFilterDrop('tp-drop-owner',this.value)">
+                    <div class="opts">
+                        ${ownerCands.map(e=>`<div class="opt" data-name="${esc(e.name.toLowerCase())}" onclick="tpSetOwner(${taskId},${e.id})">${uAvatar(e,24)}<span>${esc(e.name)}</span></div>`).join('')}
+                    </div>
+                </div>
+            </div>`
+            : creatorBase;
 
         /* Assignee */
         const assigneeVal = assignee

@@ -123,6 +123,10 @@ Route::get('/local-task/{id}', function ($id, \Illuminate\Http\Request $request)
         'lastSeenBy'   => $lastSeenBy ? ['name' => $lastSeenBy->user?->name ?? '', 'viewedAt' => \App\Support\Tz::forViewer($lastSeenBy->viewed_at, $user)->toIso8601String()] : null,
         'employees'    => $employees->values(),
         'canEdit'      => $user->isSuperAdmin() || $task->created_by === $user->id,
+        // Ownership hand-over (TaskController::changeOwner): who may do it, and to whom (ids of people allowed to create tasks).
+        'canChangeOwner' => $user->isSuperAdmin() || (int) $task->created_by === (int) $user->id,
+        'ownerCandidates' => ($user->isSuperAdmin() || (int) $task->created_by === (int) $user->id)
+            ? array_values(array_diff(\App\Models\User::ownerCandidateIds(), [(int) $task->created_by])) : [],
         'checklists'   => $task->checklists->sortBy('sort_index')->values()->map(fn($c)=>[
             'id'=>$c->id,'text'=>$c->text,'is_complete'=>$c->is_complete,
             'completed_by'=>$c->completed_by,

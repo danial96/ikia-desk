@@ -47,6 +47,17 @@ class User extends Authenticatable
     public function isAdmin(): bool { return in_array($this->role, ['super_admin', 'admin']); }
     public function canViewAllTasks(): bool { return $this->isSuperAdmin() || !empty($this->permissions['view_all_tasks']); }
     public function canCreateProjects(): bool { return $this->isAdmin() || !empty($this->permissions['create_projects']); }
+    /** Admins, and anyone switched on for "create tasks"; only such people may own a task. */
+    public function canCreateTasks(): bool { return $this->isAdmin() || !empty($this->permissions['create_tasks']); }
+
+    /** Ids of the active people who may be handed a task's ownership (see TaskController::changeOwner). Cached 60 s. */
+    public static function ownerCandidateIds(): array
+    {
+        return \Illuminate\Support\Facades\Cache::remember('owner_candidate_ids', 60, fn () =>
+            static::where('is_active', true)->get(['id', 'role', 'permissions'])
+                ->filter(fn (User $u) => $u->canCreateTasks())->pluck('id')->map(fn ($i) => (int) $i)->values()->all()
+        );
+    }
     /** The sidebar's Payment Terminal tab: the super admin, and anyone an admin switched it on for on the Permissions page. */
     public function canAccessPaymentTerminal(): bool { return $this->isSuperAdmin() || !empty($this->permissions['access_payment_terminal']); }
 

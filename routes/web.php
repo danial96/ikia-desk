@@ -69,6 +69,7 @@ Route::middleware('auth')->group(function () {
     Route::patch('/tasks/{task}/field', [TaskController::class, 'updateField'])->name('tasks.field');
     Route::post('/tasks/{task}/participants/toggle', [TaskController::class, 'toggleParticipant'])->name('tasks.participants.toggle');
     Route::post('/tasks/{task}/observers/toggle', [TaskController::class, 'toggleObserver'])->name('tasks.observers.toggle');
+    Route::post('/tasks/{task}/owner', [TaskController::class, 'changeOwner'])->name('tasks.owner');
 
     // Task Comments
     Route::post('/tasks/{task}/comments', [TaskCommentController::class, 'store'])->name('tasks.comments.store');
