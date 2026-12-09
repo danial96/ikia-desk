@@ -1670,6 +1670,7 @@
                 ph.contentEditable = 'false';
                 ph.textContent = 'Uploading ' + file.name + '…';
                 ntEdInsertNode(ph);
+                ntEdMarkEmpty();                 // the "Description" hint must go as soon as "Uploading…" is there, or the two overlap
             } catch (e) { ph = null; }           // the upload goes on without a placeholder
         }
         try {

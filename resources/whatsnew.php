@@ -194,6 +194,7 @@ return [
         'id' => 30, 'date' => '2026-12-09',
         'items' => [
             'New: a file or video you are uploading in a chat or task comment keeps uploading if you reload the page. When it is done it appears in the same box, ready to send. The x on it stops it for good.',
+            'Fixed: the word "Description" no longer overlaps "Uploading…" while a picture uploads into a new task.',
         ],
     ],
 ];

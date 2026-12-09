@@ -76,4 +76,13 @@ class TaskFormDescriptionImagesTest extends TestCase
         // and the task panel draws a [file] that is a picture as a picture card in Files
         $this->assertStringContainsString('a picture kept as an attachment', $html);
     }
+
+    public function test_the_description_hint_goes_as_soon_as_the_uploading_placeholder_is_in_the_box(): void
+    {
+        $html = $this->page();
+
+        // without this the "Description" hint and "Uploading moon.jpeg…" were drawn on top of each other
+        $this->assertStringContainsString('ntEdInsertNode(ph);', $html);
+        $this->assertMatchesRegularExpression('/ntEdInsertNode\(ph\);\s*ntEdMarkEmpty\(\);/', $html);
+    }
 }
