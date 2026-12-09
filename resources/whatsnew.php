@@ -177,4 +177,10 @@ return [
             'Faster pages: the team list and task panel load lighter.',
         ],
     ],
+    [
+        'id' => 28, 'date' => '2026-12-09',
+        'items' => [
+            'Fixed: the deadline calendar in a new task no longer closes on every click or gets cut off. Pick the date and time, it updates as you go, and it closes when you click outside.',
+        ],
+    ],
 ];

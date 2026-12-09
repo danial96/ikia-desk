@@ -334,7 +334,8 @@
                                 <div id="nt-cal-quick" style="padding:10px 8px;min-width:192px;display:flex;flex-direction:column;gap:5px;"></div>
                             </div>
                             {{-- Time picker view --}}
-                            <div id="nt-picker-time-view" style="display:none;padding:16px 20px;">
+                            <div id="nt-picker-time-view" style="display:none;padding:12px 20px 16px;">
+                                <div onclick="ntShowDateView()" style="display:inline-flex;align-items:center;gap:6px;margin-bottom:10px;font-size:12px;color:#0ea5e9;cursor:pointer;font-weight:600;"><i class="fas fa-chevron-left" style="font-size:9px;"></i>Calendar</div>
                                 <div style="display:flex;gap:20px;">
                                     <div>
                                         <div style="font-size:11px;font-weight:700;color:#9ca3af;letter-spacing:.06em;margin-bottom:5px;">AM</div>
@@ -939,7 +940,53 @@
             if (!_ntCal.year) { _ntCal.year = now.getFullYear(); _ntCal.month = now.getMonth(); }
             ntCalRender();
             ntCalQuick();
+            ntPlacePicker();
         }
+    };
+    // The picker is ~480px wide: slide it left just enough to stay inside the form column instead of being clipped by it.
+    window.ntPlacePicker = function() {
+        var p = document.getElementById('nt-deadline-picker');
+        if (!p || p.style.display === 'none') return;
+        p.style.left = '0px';
+        var clip = p.parentElement;
+        while (clip && clip !== document.body) {
+            var ov = getComputedStyle(clip).overflowX;
+            if (ov !== 'visible') break;
+            clip = clip.parentElement;
+        }
+        if (!clip || clip === document.body) return;
+        var pr = p.getBoundingClientRect(), cr = clip.getBoundingClientRect();
+        var scale = p.offsetWidth ? (pr.width / p.offsetWidth) : 1;      // CSS zoom: visual px per local px
+        var over = pr.right - (cr.right - 12);
+        var shift = over > 0 ? over : 0;
+        if (pr.left - shift < cr.left + 8) shift = Math.max(0, pr.left - (cr.left + 8));
+        p.style.left = (-shift / (scale || 1)) + 'px';
+        // on a short screen the lower part would sit under the form's footer: scroll the form so all of it shows
+        try { p.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) {}
+    };
+    // Write the chosen date + time into the form and the trigger label right away (nothing waits for the picker to close).
+    window.ntApplyDeadline = function() {
+        var d = _ntCal.selected;
+        if (!d) return;
+        var mo = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+        if (_ntCal.selHour < 0) {
+            var now = new Date();
+            _ntCal.selHour = now.getHours();
+            _ntCal.selMin  = Math.floor(now.getMinutes() / 5) * 5;
+        }
+        var dateOnly = d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+        var input = document.getElementById('nt-deadline-val');
+        var label = document.getElementById('nt-deadline-label');
+        var tl    = document.getElementById('nt-time-label');
+        if (input) input.value = dateOnly+' '+String(_ntCal.selHour).padStart(2,'0')+':'+String(_ntCal.selMin).padStart(2,'0')+':00';
+        if (label) {
+            label.textContent = mo[d.getMonth()]+' '+d.getDate()+', '+d.getFullYear()+' · '+ntFmtTime(_ntCal.selHour, _ntCal.selMin);
+            label.style.color = '#374151';
+        }
+        if (tl) tl.textContent = ntFmtTime(_ntCal.selHour, _ntCal.selMin);
+        var tr = document.getElementById('nt-time-row');
+        if (tr) tr.style.display = 'block';
+        if (typeof ntSaveDraft === 'function') ntSaveDraft();
     };
     window.ntCalPrev = function() {
         _ntCal.month--; if (_ntCal.month < 0) { _ntCal.month = 11; _ntCal.year--; } ntCalRender();
@@ -1022,29 +1069,8 @@
         var d = new Date(dateStr + 'T00:00:00');
         if (isNaN(d.getTime())) return;
         _ntCal.selected = d; _ntCal.year = d.getFullYear(); _ntCal.month = d.getMonth();
-        // Default to current local time if not yet set
-        if (_ntCal.selHour < 0) {
-            var now = new Date();
-            _ntCal.selHour = now.getHours();
-            _ntCal.selMin  = Math.floor(now.getMinutes() / 5) * 5;
-        }
-        var tl = document.getElementById('nt-time-label');
-        if (tl) tl.textContent = ntFmtTime(_ntCal.selHour, _ntCal.selMin);
-        var tr = document.getElementById('nt-time-row');
-        if (tr) tr.style.display = 'block';
         ntCalRender();
-        // Immediately set the deadline value + update trigger label
-        var mo = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-        var dateOnly = d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
-        var fullDt   = dateOnly+' '+String(_ntCal.selHour).padStart(2,'0')+':'+String(_ntCal.selMin).padStart(2,'0')+':00';
-        var input = document.getElementById('nt-deadline-val');
-        var label = document.getElementById('nt-deadline-label');
-        if (input) input.value = fullDt;
-        if (label) {
-            label.textContent = mo[d.getMonth()]+' '+d.getDate()+', '+d.getFullYear()+' · '+ntFmtTime(_ntCal.selHour, _ntCal.selMin);
-            label.style.color = '#374151';
-        }
-        if (typeof ntSaveDraft === 'function') ntSaveDraft();
+        ntApplyDeadline();
     };
     window.ntShowTimeView = function() {
         var dv = document.getElementById('nt-picker-date-view');
@@ -1052,6 +1078,14 @@
         if (dv) dv.style.display = 'none';
         if (tv) tv.style.display = 'block';
         ntRenderTimeGrid();
+        ntPlacePicker();
+    };
+    window.ntShowDateView = function() {
+        var dv = document.getElementById('nt-picker-date-view');
+        var tv = document.getElementById('nt-picker-time-view');
+        if (dv) dv.style.display = 'flex';
+        if (tv) tv.style.display = 'none';
+        ntPlacePicker();
     };
     window.ntRenderTimeGrid = function() {
         function renderH(id, h24arr, disp12) {
@@ -1080,31 +1114,11 @@
         });
     };
     window.ntPickHour = function(h24) {
-        _ntCal.selHour = h24; ntRenderTimeGrid();
-        var tl = document.getElementById('nt-time-label');
-        if (tl) tl.textContent = ntFmtTime(h24, _ntCal.selMin);
+        _ntCal.selHour = h24; ntRenderTimeGrid(); ntApplyDeadline();
     };
     window.ntPickMinute = function(m) {
-        _ntCal.selMin = m;
-        if (!_ntCal.selected) return;
-        var d = _ntCal.selected;
-        var dateOnly = d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
-        var fullDt   = dateOnly+' '+String(_ntCal.selHour).padStart(2,'0')+':'+String(m).padStart(2,'0')+':00';
-        var input = document.getElementById('nt-deadline-val');
-        var label = document.getElementById('nt-deadline-label');
-        if (input) input.value = fullDt;
-        if (label) {
-            var mo = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-            label.textContent = mo[d.getMonth()]+' '+d.getDate()+', '+d.getFullYear()+' · '+ntFmtTime(_ntCal.selHour, m);
-            label.style.color = '#374151';
-        }
-        var picker = document.getElementById('nt-deadline-picker');
-        if (picker) picker.style.display = 'none';
-        var dv = document.getElementById('nt-picker-date-view');
-        var tv = document.getElementById('nt-picker-time-view');
-        if (dv) dv.style.display = 'flex';
-        if (tv) tv.style.display = 'none';
-        if (typeof ntSaveDraft === 'function') ntSaveDraft();
+        _ntCal.selMin = m; ntRenderTimeGrid(); ntApplyDeadline();
+        ntShowDateView();
     };
     window.ntSetDeadline = function(dateStr) {
         var input = document.getElementById('nt-deadline-val');
@@ -1204,7 +1218,9 @@
         if (odd && otr && !odd.contains(e.target) && !otr.contains(e.target)) odd.style.display = 'none';
         if (ssm && !ssm.contains(e.target)) ssm.style.display = 'none';
         if (fm  && fb  && !fm.contains(e.target) && !fb.contains(e.target))  fm.style.display  = 'none';
-        if (dlp && dlt && !dlp.contains(e.target) && !dlt.contains(e.target)) dlp.style.display = 'none';
+        // composedPath, not contains(): a clicked calendar cell is redrawn (detached) before this runs and would look like an outside click
+        var path = e.composedPath ? e.composedPath() : [];
+        if (dlp && dlt && !path.includes(dlp) && !path.includes(dlt) && !dlp.contains(e.target) && !dlt.contains(e.target)) dlp.style.display = 'none';
     });
 
     /* ── Attachment system ── */
