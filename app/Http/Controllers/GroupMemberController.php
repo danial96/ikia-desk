@@ -8,11 +8,13 @@ use App\Models\User;
 use App\Support\Realtime;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Members of a group chat: see them, add people, remove people, leave.
  * Only plain "group" chats: General is everyone, direct and Notes have fixed members.
- * Whoever created the group, and admins, can add and remove; anyone in it can leave.
+ * The creator, the group's own admins (a member can be made one) and site admins can add, remove, rename and
+ * delete; anyone in it can leave.
  */
 class GroupMemberController extends Controller
 {
@@ -27,7 +29,13 @@ class GroupMemberController extends Controller
     private function canManage(Request $request, Conversation $conv): bool
     {
         $u = $request->user();
-        return $u->isAdmin() || (int) $conv->created_by === (int) $u->id;
+        return $u->isAdmin() || (int) $conv->created_by === (int) $u->id || in_array($u->id, $this->groupAdminIds($conv), true);
+    }
+
+    /** Members made admin of this one group (the creator is always one too, see canManage). */
+    private function groupAdminIds(Conversation $conv): array
+    {
+        return DB::table('conversation_members')->where('conversation_id', $conv->id)->where('is_admin', true)->pluck('user_id')->map(fn ($i) => (int) $i)->all();
     }
 
     /** A line in the group saying what happened, so everybody in it sees it. */
@@ -48,6 +56,7 @@ class GroupMemberController extends Controller
         $conv = $this->group($request, $id);
         $manage = $this->canManage($request, $conv);
         $memberIds = $conv->members->pluck('id')->all();
+        $admins = $this->groupAdminIds($conv);
 
         $out = [
             'canManage'  => $manage,
@@ -55,6 +64,7 @@ class GroupMemberController extends Controller
             'members'    => $conv->members->sortBy('name')->values()->map(fn ($u) => [
                 'id' => $u->id, 'name' => $u->name, 'avatar' => $u->avatar_url, 'position' => $u->position,
                 'creator' => (int) $conv->created_by === (int) $u->id,
+                'admin'   => (int) $conv->created_by === (int) $u->id || in_array((int) $u->id, $admins, true),
             ]),
             'candidates' => [],
         ];
@@ -113,6 +123,25 @@ class GroupMemberController extends Controller
         return response()->json(['ok' => true]);
     }
 
+    /** Make a member an admin of this group, or take it away again. */
+    public function admin(Request $request, int $id, int $userId): JsonResponse
+    {
+        $conv = $this->group($request, $id);
+        abort_unless($this->canManage($request, $conv), 403);
+        $target = $conv->members->firstWhere('id', $userId);
+        abort_unless($target, 404);
+        abort_if((int) $conv->created_by === (int) $userId, 422, 'The person who made the group is always an admin.');
+        abort_if((int) $userId === (int) $request->user()->id, 422, 'You cannot change your own admin status.');
+        $make = $request->boolean('admin');
+
+        DB::table('conversation_members')->where('conversation_id', $conv->id)->where('user_id', $userId)->update(['is_admin' => $make]);
+        $me = $request->user();
+        $msg = $this->say($conv, $me, $make ? $me->name . ' made ' . $target->name . ' an admin of the group.' : $me->name . ' removed ' . $target->name . ' as admin of the group.');
+        $this->tell($conv, [], $msg, $me);
+
+        return response()->json(['ok' => true, 'admin' => $make]);
+    }
+
     /** Remove someone (managers), or leave yourself (anyone in the group). */
     public function remove(Request $request, int $id, int $userId): JsonResponse
     {
@@ -122,6 +151,8 @@ class GroupMemberController extends Controller
         abort_unless($self || $this->canManage($request, $conv), 403);
         $target = $conv->members->firstWhere('id', $userId);
         abort_unless($target, 404);
+        // the person who made the group can only be removed by a site admin (they can still leave themselves)
+        abort_if(!$self && (int) $conv->created_by === (int) $userId && !$me->isAdmin(), 403);
 
         $conv->members()->detach($userId);
         $text = $self ? $me->name . ' left the group.' : $me->name . ' removed ' . $target->name . ' from the group.';

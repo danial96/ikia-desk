@@ -3994,7 +3994,8 @@ window.ChatAbout = (function () {
                     (mem.canManage ? '<button type="button" data-add style="border:none;background:#e8f5fb;color:#1a8fbf;font-weight:600;font-size:13.5px;border-radius:16px;padding:6px 14px;cursor:pointer;"><i class="fas fa-user-plus" style="margin-right:6px;"></i>Add</button>' : '') + '</div>' +
                     mem.members.map(u => '<div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-top:1px solid #f1f3f5;">' + av(u) +
                         '<div style="flex:1;min-width:0;"><div style="font-size:14.5px;color:#333;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(u.name) + (u.id === mem.me ? ' <span style="color:#a0aab1;">(you)</span>' : '') + '</div>' +
-                        ((u.position || u.creator) ? '<div style="font-size:12px;color:#a0aab1;">' + esc(u.creator ? 'Created the group' + (u.position ? ' · ' + u.position : '') : u.position) + '</div>' : '') + '</div>' +
+                        ((u.position || u.admin) ? '<div style="font-size:12px;color:#a0aab1;">' + (u.admin ? '<span style="color:#1a8fbf;font-weight:600;">' + (u.creator ? 'Group creator' : 'Group admin') + '</span>' + (u.position ? ' · ' : '') : '') + esc(u.position || '') + '</div>' : '') + '</div>' +
+                        (mem.canManage && !u.creator && u.id !== mem.me ? '<button type="button" data-adm="' + u.id + '" data-on="' + (u.admin ? 0 : 1) + '" title="' + (u.admin ? 'Take away admin' : 'Make admin of this group') + '" style="border:none;background:none;color:' + (u.admin ? '#1a8fbf' : '#c0c7cc') + ';font-size:15px;cursor:pointer;padding:4px 6px;"><i class="fas fa-user-shield"></i></button>' : '') +
                         (mem.canManage && u.id !== mem.me ? '<button type="button" data-rm="' + u.id + '" title="Remove from group" style="border:none;background:none;color:#c0c7cc;font-size:16px;cursor:pointer;padding:4px 6px;"><i class="fas fa-xmark"></i></button>' : '') + '</div>').join('') +
                     '<div data-leave style="border-top:1px solid #f1f3f5;margin-top:4px;padding:10px 0 2px;color:#e0483e;font-size:14.5px;font-weight:500;cursor:pointer;"><i class="fas fa-right-from-bracket" style="margin-right:8px;"></i>Leave group</div>' +
                     (mem.canManage ? '<div data-delgroup style="padding:8px 0 2px;color:#e0483e;font-size:14.5px;font-weight:500;cursor:pointer;"><i class="fas fa-trash" style="margin-right:8px;"></i>Delete group</div>' : '') + '</div>';
@@ -4011,6 +4012,7 @@ window.ChatAbout = (function () {
             wrap('About chat', h, false);
             panel.querySelectorAll('[data-add]').forEach(el => el.onclick = () => show('add'));
             panel.querySelectorAll('[data-rm]').forEach(el => el.onclick = () => removeMember(+el.dataset.rm));
+            panel.querySelectorAll('[data-adm]').forEach(el => el.onclick = () => setAdmin(+el.dataset.adm, el.dataset.on === '1'));
             panel.querySelectorAll('[data-leave]').forEach(el => el.onclick = () => removeMember(mem.me));
             panel.querySelectorAll('[data-rename]').forEach(el => el.onclick = renameGroup);
             panel.querySelectorAll('[data-delgroup]').forEach(el => el.onclick = deleteGroup);
@@ -4050,6 +4052,14 @@ window.ChatAbout = (function () {
         async function loadMembers() {
             try { const r = await fetch(API_BASE + '/api/chat/convs/' + cfg.convId() + '/members', { headers: { 'Accept': 'application/json' } }); mem = r.ok ? await r.json() : null; } catch (e) { mem = null; }
             if (mem && data) { data.members = mem.members.length; const sub = document.getElementById('cp-rh-sub'); if (sub && /members$/.test(sub.textContent)) sub.textContent = mem.members.length + ' members'; }
+        }
+        async function setAdmin(uid, on) {
+            const u = mem.members.find(m => m.id === uid);
+            if (!confirm(on ? 'Make ' + (u ? u.name : 'this person') + ' an admin of this group? They will be able to add and remove people, rename and delete the group.' : 'Take away admin from ' + (u ? u.name : 'this person') + '?')) return;
+            const r = await fetch(API_BASE + '/api/chat/convs/' + cfg.convId() + '/members/' + uid + '/admin', { method: 'PATCH', headers: jsonHdr, body: JSON.stringify({ admin: on }) });
+            if (!r.ok) { if (window.showToast) showToast('Could not change that.'); return; }
+            if (window.showToast) showToast(on ? 'Made admin.' : 'Admin removed.');
+            await loadMembers(); show('main');
         }
         function renameGroup() {
             const box = panel.querySelector('[data-rename]').parentNode;

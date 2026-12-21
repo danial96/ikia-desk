@@ -210,4 +210,10 @@ return [
             'New: the person who made a group, and admins, can change the group name (pen icon in the Members panel) or delete the whole group.',
         ],
     ],
+    [
+        'id' => 33, 'date' => '2026-12-21',
+        'items' => [
+            'New: you can make someone an admin of a group (shield icon next to their name in the Members panel). A group admin can add and remove people, rename and delete that group.',
+        ],
+    ],
 ];

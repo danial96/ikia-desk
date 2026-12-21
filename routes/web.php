@@ -117,6 +117,7 @@ Route::middleware('auth')->group(function () {
     Route::post('/api/chat/convs/{id}/members', [\App\Http\Controllers\GroupMemberController::class, 'add'])->whereNumber('id')->name('chat.members.add');
     Route::delete('/api/chat/convs/{id}/members/{userId}', [\App\Http\Controllers\GroupMemberController::class, 'remove'])->whereNumber(['id', 'userId'])->name('chat.members.remove');
 
+    Route::patch('/api/chat/convs/{id}/members/{userId}/admin', [\App\Http\Controllers\GroupMemberController::class, 'admin'])->whereNumber(['id', 'userId'])->name('chat.members.admin');
     Route::patch('/api/chat/convs/{id}/name', [\App\Http\Controllers\GroupMemberController::class, 'rename'])->whereNumber('id')->name('chat.group.rename');
     Route::delete('/api/chat/convs/{id}', [\App\Http\Controllers\GroupMemberController::class, 'destroy'])->whereNumber('id')->name('chat.group.delete');
 

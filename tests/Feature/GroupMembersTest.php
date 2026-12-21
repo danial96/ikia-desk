@@ -167,4 +167,49 @@ class GroupMembersTest extends TestCase
         $this->actingAs($a)->deleteJson("/api/chat/convs/{$direct->id}")->assertNotFound();
         $this->assertNotNull(Conversation::find($direct->id));
     }
+
+    public function test_a_member_made_group_admin_can_manage_that_group_only(): void
+    {
+        $owner = $this->emp(); $helper = $this->emp(); $plain = $this->emp(); $new = $this->emp();
+        $c = $this->group($owner, [$helper, $plain]);
+        $other = $this->group($owner, [$helper]);
+
+        // not an admin yet
+        $this->actingAs($helper)->patchJson("/api/chat/convs/{$c->id}/name", ['name' => 'X'])->assertForbidden();
+        // a plain member cannot hand out admin
+        $this->actingAs($plain)->patchJson("/api/chat/convs/{$c->id}/members/{$helper->id}/admin", ['admin' => true])->assertForbidden();
+
+        $this->actingAs($owner)->patchJson("/api/chat/convs/{$c->id}/members/{$helper->id}/admin", ['admin' => true])->assertOk();
+        $this->assertTrue(Message::where('conversation_id', $c->id)->where('content', 'like', "%made {$helper->name} an admin%")->exists());
+
+        $list = $this->actingAs($helper)->getJson("/api/chat/convs/{$c->id}/members")->json();
+        $this->assertTrue($list['canManage']);
+        $row = collect($list['members'])->firstWhere('id', $helper->id);
+        $this->assertTrue($row['admin']);
+        $this->assertFalse(collect($list['members'])->firstWhere('id', $plain->id)['admin']);
+
+        $this->actingAs($helper)->postJson("/api/chat/convs/{$c->id}/members", ['user_ids' => [$new->id]])->assertOk();
+        $this->actingAs($helper)->patchJson("/api/chat/convs/{$c->id}/name", ['name' => 'Renamed'])->assertOk();
+        $this->actingAs($helper)->deleteJson("/api/chat/convs/{$c->id}/members/{$plain->id}")->assertOk();
+
+        // admin of one group is nothing in another
+        $this->actingAs($helper)->patchJson("/api/chat/convs/{$other->id}/name", ['name' => 'Nope'])->assertForbidden();
+
+        // and it can be taken away again
+        $this->actingAs($owner)->patchJson("/api/chat/convs/{$c->id}/members/{$helper->id}/admin", ['admin' => false])->assertOk();
+        $this->actingAs($helper)->patchJson("/api/chat/convs/{$c->id}/name", ['name' => 'Again'])->assertForbidden();
+    }
+
+    public function test_the_creator_stays_admin_and_cannot_be_removed_by_a_group_admin(): void
+    {
+        $owner = $this->emp(); $helper = $this->emp();
+        $c = $this->group($owner, [$helper]);
+        $this->actingAs($owner)->patchJson("/api/chat/convs/{$c->id}/members/{$helper->id}/admin", ['admin' => true])->assertOk();
+
+        $this->actingAs($helper)->patchJson("/api/chat/convs/{$c->id}/members/{$owner->id}/admin", ['admin' => false])->assertStatus(422);
+        $this->actingAs($helper)->deleteJson("/api/chat/convs/{$c->id}/members/{$owner->id}")->assertForbidden();
+        $this->assertTrue($c->fresh()->members->contains('id', $owner->id));
+        // nobody changes their own admin flag
+        $this->actingAs($helper)->patchJson("/api/chat/convs/{$c->id}/members/{$helper->id}/admin", ['admin' => false])->assertStatus(422);
+    }
 }
