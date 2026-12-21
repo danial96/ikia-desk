@@ -900,7 +900,8 @@
         </div>
         <div>
             <label style="display:block;color:rgba(255,255,255,.45);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px;">Members</label>
-            <div id="chat-group-members" style="display:flex;flex-direction:column;gap:4px;max-height:360px;overflow-y:auto;"></div>
+            <input type="text" placeholder="Search people…" oninput="grpFilter(this,'chat-group-members')" style="width:100%;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.15);border-radius:8px;color:#fff;font-size:13px;padding:8px 12px;outline:none;font-family:inherit;box-sizing:border-box;margin-bottom:8px;">
+            <div id="chat-group-members" style="display:flex;flex-direction:column;gap:4px;"></div>
         </div>
     </div>
     <div style="padding:12px 18px;border-top:1px solid rgba(255,255,255,.08);">
@@ -2573,6 +2574,11 @@ window.chatStartDirect = async function(userId) {
     if (d.conv_id) chatSelectConv(d.conv_id);
 };
 
+/* search box above a people list: hides the rows whose name does not contain what was typed */
+window.grpFilter = function (input, boxId) {
+    const q = (input.value || '').trim().toLowerCase();
+    document.querySelectorAll('#' + boxId + ' > label').forEach(l => { l.style.display = !q || l.textContent.toLowerCase().includes(q) ? 'flex' : 'none'; });
+};
 /* ── New Group ── */
 window.chatNewGroup = async function() {
     document.getElementById('chat-new-group-modal').classList.add('chat-open');
@@ -3963,7 +3969,7 @@ window.ChatAbout = (function () {
         panel.setAttribute('data-side-panel', '1');
         panel.style.cssText = 'display:none;position:absolute;top:0;right:0;bottom:0;width:380px;max-width:100%;background:#f2f5f6;z-index:30;border-left:1px solid #e3e8ea;flex-direction:column;';
         right.appendChild(panel);
-        let data = null, view = 'main';
+        let data = null, view = 'main', mem = null;
 
         const head = (title, back) => '<div style="display:flex;align-items:center;gap:10px;padding:14px 16px;background:#fff;border-bottom:1px solid #eef1f3;flex-shrink:0;">' +
             '<button type="button" data-x title="' + (back ? 'Back' : 'Close') + '" style="background:none;border:none;color:#7d8790;font-size:18px;cursor:pointer;padding:2px 6px;"><i class="fas fa-' + (back ? 'chevron-left' : 'xmark') + '"></i></button>' +
@@ -3980,6 +3986,18 @@ window.ChatAbout = (function () {
                 (d.avatar ? '<img src="' + esc(d.avatar) + '" style="width:90px;height:90px;border-radius:50%;object-fit:cover;margin-bottom:10px;" alt="">' : '<div style="width:90px;height:90px;border-radius:50%;background:#dfe9ec;display:flex;align-items:center;justify-content:center;margin:0 auto 10px;font-size:34px;color:#8aa;"><i class="fas fa-' + (d.type === 'notes' ? 'bookmark' : 'users') + '"></i></div>') +
                 '<div style="font-size:18px;font-weight:600;color:#333;">' + esc(d.name) + '</div>' +
                 '<div style="font-size:13.5px;color:#7d8790;margin-top:2px;">' + esc(isGroup ? d.members + ' members' : (d.type === 'notes' ? 'Only you can see this chat' : (d.subtitle || 'Direct message'))) + '</div></div>';
+            if (isGroup && mem) {
+                const av = u => u.avatar ? '<img src="' + esc(u.avatar) + '" style="width:36px;height:36px;border-radius:50%;object-fit:cover;flex-shrink:0;" alt="">'
+                    : '<div style="width:36px;height:36px;border-radius:50%;background:#6366f1;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;flex-shrink:0;">' + esc((u.name || '?').charAt(0).toUpperCase()) + '</div>';
+                h += '<div style="' + card + '"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">' +
+                    '<span style="font-size:15.5px;font-weight:600;color:#333;">Members <span style="color:#a0aab1;font-weight:500;">' + mem.members.length + '</span></span>' +
+                    (mem.canManage ? '<button type="button" data-add style="border:none;background:#e8f5fb;color:#1a8fbf;font-weight:600;font-size:13.5px;border-radius:16px;padding:6px 14px;cursor:pointer;"><i class="fas fa-user-plus" style="margin-right:6px;"></i>Add</button>' : '') + '</div>' +
+                    mem.members.map(u => '<div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-top:1px solid #f1f3f5;">' + av(u) +
+                        '<div style="flex:1;min-width:0;"><div style="font-size:14.5px;color:#333;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(u.name) + (u.id === mem.me ? ' <span style="color:#a0aab1;">(you)</span>' : '') + '</div>' +
+                        ((u.position || u.creator) ? '<div style="font-size:12px;color:#a0aab1;">' + esc(u.creator ? 'Created the group' + (u.position ? ' · ' + u.position : '') : u.position) + '</div>' : '') + '</div>' +
+                        (mem.canManage && u.id !== mem.me ? '<button type="button" data-rm="' + u.id + '" title="Remove from group" style="border:none;background:none;color:#c0c7cc;font-size:16px;cursor:pointer;padding:4px 6px;"><i class="fas fa-xmark"></i></button>' : '') + '</div>').join('') +
+                    '<div data-leave style="border-top:1px solid #f1f3f5;margin-top:4px;padding:10px 0 2px;color:#e0483e;font-size:14.5px;font-weight:500;cursor:pointer;"><i class="fas fa-right-from-bracket" style="margin-right:8px;"></i>Leave group</div></div>';
+            }
             h += '<div style="' + card + '">' +
                 '<div data-go="links" style="' + rowBtn + '"><i class="fas fa-link" style="color:#1a8fbf;width:20px;text-align:center;"></i><span style="flex:1;color:#1a8fbf;font-size:15px;font-weight:500;">All links</span><span style="background:#e4e9ec;color:#7d8790;border-radius:10px;font-size:12px;font-weight:600;padding:2px 9px;">' + (links.length >= 300 ? '300+' : links.length) + '</span></div></div>';
             h += '<div style="' + card + '"><div data-go="media" style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;margin-bottom:10px;"><span style="font-size:15.5px;font-weight:600;color:#333;">Files and media <i class="fas fa-chevron-right" style="font-size:11px;color:#9aa5ad;margin-left:4px;"></i></span></div>' +
@@ -3990,6 +4008,9 @@ window.ChatAbout = (function () {
                         : '<div style="color:#a0aab1;font-size:14px;text-align:center;padding:10px 0;">There are no tasks.</div>') + '</div>';
             }
             wrap('About chat', h, false);
+            panel.querySelectorAll('[data-add]').forEach(el => el.onclick = () => show('add'));
+            panel.querySelectorAll('[data-rm]').forEach(el => el.onclick = () => removeMember(+el.dataset.rm));
+            panel.querySelectorAll('[data-leave]').forEach(el => el.onclick = () => removeMember(mem.me));
             panel.querySelectorAll('[data-go]').forEach(el => el.onclick = () => show(el.dataset.go));
             panel.querySelectorAll('[data-open]').forEach(el => el.onclick = () => openImg(el.dataset.open));
         }
@@ -4022,13 +4043,49 @@ window.ChatAbout = (function () {
             panel.querySelectorAll('[data-open]').forEach(el => el.onclick = () => openImg(el.dataset.open));
             panel.querySelectorAll('[data-tab]').forEach(el => el.onclick = () => { mediaTab = el.dataset.tab; mediaView(); });
         }
-        function show(v) { if (v === 'main') mediaTab = null; view = v; ({ main, links: linksView, media: mediaView })[v](); }
+        const jsonHdr = { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': CSRF };
+        async function loadMembers() {
+            try { const r = await fetch(API_BASE + '/api/chat/convs/' + cfg.convId() + '/members', { headers: { 'Accept': 'application/json' } }); mem = r.ok ? await r.json() : null; } catch (e) { mem = null; }
+            if (mem && data) { data.members = mem.members.length; const sub = document.getElementById('cp-rh-sub'); if (sub && /members$/.test(sub.textContent)) sub.textContent = mem.members.length + ' members'; }
+        }
+        async function removeMember(uid) {
+            const self = uid === mem.me, u = mem.members.find(m => m.id === uid);
+            if (!confirm(self ? 'Leave this group?' : 'Remove ' + (u ? u.name : 'this person') + ' from the group?')) return;
+            const r = await fetch(API_BASE + '/api/chat/convs/' + cfg.convId() + '/members/' + uid, { method: 'DELETE', headers: jsonHdr });
+            if (!r.ok) { if (window.showToast) showToast('Could not do that.'); return; }
+            if (self) { location.reload(); return; }
+            if (window.showToast) showToast('Removed.');
+            await loadMembers(); show('main');
+        }
+        function addView() {
+            const C = (mem && mem.candidates) || [];
+            const av = u => u.avatar ? '<img src="' + esc(u.avatar) + '" style="width:34px;height:34px;border-radius:50%;object-fit:cover;flex-shrink:0;" alt="">' : '<div style="width:34px;height:34px;border-radius:50%;background:#6366f1;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;flex-shrink:0;">' + esc((u.name || '?').charAt(0).toUpperCase()) + '</div>';
+            const h = '<div style="padding:0 10px 8px;"><input data-q type="text" placeholder="Search people…" style="width:100%;box-sizing:border-box;border:1px solid #dfe3e6;border-radius:10px;padding:9px 12px;font-size:14px;outline:none;background:#fff;"></div>' +
+                (C.length ? '<div data-list>' + C.map(u => '<label data-n="' + esc(u.name.toLowerCase()) + '" style="' + card + 'padding:9px 14px;display:flex;align-items:center;gap:12px;cursor:pointer;"><input type="checkbox" value="' + u.id + '" style="width:17px;height:17px;flex-shrink:0;">' + av(u) +
+                    '<span style="flex:1;min-width:0;"><span style="display:block;font-size:14.5px;color:#333;">' + esc(u.name) + '</span>' + (u.position ? '<span style="display:block;font-size:12px;color:#a0aab1;">' + esc(u.position) + '</span>' : '') + '</span></label>').join('') + '</div>'
+                    : '<div style="text-align:center;padding:50px 20px;color:#a0aab1;">Everyone is already in this group.</div>') +
+                (C.length ? '<div style="padding:6px 10px 14px;"><button type="button" data-do style="width:100%;border:none;background:#1a8fbf;color:#fff;font-weight:600;font-size:15px;border-radius:10px;padding:11px;cursor:pointer;">Add to group</button></div>' : '');
+            wrap('Add people', h, true);
+            const q = panel.querySelector('[data-q]');
+            if (q) q.oninput = () => panel.querySelectorAll('[data-n]').forEach(l => { l.style.display = !q.value.trim() || l.dataset.n.includes(q.value.trim().toLowerCase()) ? 'flex' : 'none'; });
+            const go = panel.querySelector('[data-do]');
+            if (go) go.onclick = async () => {
+                const ids = [...panel.querySelectorAll('[data-list] input:checked')].map(i => +i.value);
+                if (!ids.length) { if (window.showToast) showToast('Pick at least one person.'); return; }
+                go.disabled = true; go.style.opacity = '.6';
+                const r = await fetch(API_BASE + '/api/chat/convs/' + cfg.convId() + '/members', { method: 'POST', headers: jsonHdr, body: JSON.stringify({ user_ids: ids }) });
+                if (!r.ok) { go.disabled = false; go.style.opacity = '1'; if (window.showToast) showToast('Could not add them.'); return; }
+                if (window.showToast) showToast('Added.');
+                await loadMembers(); show('main');
+            };
+        }
+        function show(v) { if (v === 'main') mediaTab = null; view = v; ({ main, links: linksView, media: mediaView, add: addView })[v](); }
 
         async function open() {
             panel.style.display = 'flex'; dockSidePanel(right, panel, true);
             panel.innerHTML = '<div style="padding:60px;text-align:center;color:#9aa5ad;"><i class="fas fa-spinner fa-spin"></i></div>';
             const id = cfg.convId(); if (!id) return;
-            try { const r = await fetch(API_BASE + '/api/chat/convs/' + id + '/about'); data = await r.json(); show('main'); }
+            try { const r = await fetch(API_BASE + '/api/chat/convs/' + id + '/about'); data = await r.json(); mem = null; if (data.type === 'group') await loadMembers(); show('main'); }
             catch (e) { wrap('About chat', '<div style="text-align:center;padding:60px;color:#a0aab1;">Could not load. Try again.</div>', false); }
         }
         function close() { panel.style.display = 'none'; dockSidePanel(right, panel, false); }

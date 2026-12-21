@@ -197,4 +197,11 @@ return [
             'Fixed: the word "Description" no longer overlaps "Uploading…" while a picture uploads into a new task.',
         ],
     ],
+    [
+        'id' => 31, 'date' => '2026-12-21',
+        'items' => [
+            'New: group chats now have a Members list (open it with the panel icon at the top of the chat). The person who made the group, and admins, can add people and remove them. Anyone can leave a group.',
+            'Fixed: when making a new group the whole list of people now scrolls properly, and there is a search box to find someone.',
+        ],
+    ],
 ];

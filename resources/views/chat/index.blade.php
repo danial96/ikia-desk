@@ -168,7 +168,8 @@ document.addEventListener('DOMContentLoaded', function() {
             </div>
             <div>
                 <label style="display:block;color:rgba(255,255,255,.45);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:7px;">Members</label>
-                <div id="cp-group-members" style="display:flex;flex-direction:column;gap:5px;max-height:400px;overflow-y:auto;"></div>
+                <input type="text" placeholder="Search people…" oninput="grpFilter(this,'cp-group-members')" style="width:100%;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.15);border-radius:8px;color:#fff;font-size:13px;padding:8px 12px;outline:none;font-family:inherit;box-sizing:border-box;margin-bottom:8px;">
+            <div id="cp-group-members" style="display:flex;flex-direction:column;gap:5px;"></div>
             </div>
         </div>
         <div style="padding:14px 20px;border-top:1px solid rgba(255,255,255,.08);flex-shrink:0;">

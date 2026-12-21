@@ -112,6 +112,11 @@ Route::middleware('auth')->group(function () {
     Route::get('/permissions', [PermissionController::class, 'index'])->name('permissions.index');
     Route::post('/permissions/{employee}', [PermissionController::class, 'update'])->name('permissions.update');
 
+    // Members of a group chat (see, add, remove, leave) — website only
+    Route::get('/api/chat/convs/{id}/members', [\App\Http\Controllers\GroupMemberController::class, 'index'])->whereNumber('id')->name('chat.members');
+    Route::post('/api/chat/convs/{id}/members', [\App\Http\Controllers\GroupMemberController::class, 'add'])->whereNumber('id')->name('chat.members.add');
+    Route::delete('/api/chat/convs/{id}/members/{userId}', [\App\Http\Controllers\GroupMemberController::class, 'remove'])->whereNumber(['id', 'userId'])->name('chat.members.remove');
+
     // Resumable uploads for the website (chats and task comments): a file goes up in pieces and can carry on after a reload
     Route::post('/api/upload/chunk', [\App\Http\Controllers\UploadChunkController::class, 'store'])->name('upload.chunk');
     Route::get('/api/upload/chunk/{id}', [\App\Http\Controllers\UploadChunkController::class, 'status'])->name('upload.chunk.status');
