@@ -117,6 +117,9 @@ Route::middleware('auth')->group(function () {
     Route::post('/api/chat/convs/{id}/members', [\App\Http\Controllers\GroupMemberController::class, 'add'])->whereNumber('id')->name('chat.members.add');
     Route::delete('/api/chat/convs/{id}/members/{userId}', [\App\Http\Controllers\GroupMemberController::class, 'remove'])->whereNumber(['id', 'userId'])->name('chat.members.remove');
 
+    Route::patch('/api/chat/convs/{id}/name', [\App\Http\Controllers\GroupMemberController::class, 'rename'])->whereNumber('id')->name('chat.group.rename');
+    Route::delete('/api/chat/convs/{id}', [\App\Http\Controllers\GroupMemberController::class, 'destroy'])->whereNumber('id')->name('chat.group.delete');
+
     // Resumable uploads for the website (chats and task comments): a file goes up in pieces and can carry on after a reload
     Route::post('/api/upload/chunk', [\App\Http\Controllers\UploadChunkController::class, 'store'])->name('upload.chunk');
     Route::get('/api/upload/chunk/{id}', [\App\Http\Controllers\UploadChunkController::class, 'status'])->name('upload.chunk.status');

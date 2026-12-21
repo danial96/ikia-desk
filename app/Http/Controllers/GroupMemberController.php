@@ -84,6 +84,35 @@ class GroupMemberController extends Controller
         return response()->json(['ok' => true, 'added' => $people->pluck('id')]);
     }
 
+    public function rename(Request $request, int $id): JsonResponse
+    {
+        $conv = $this->group($request, $id);
+        abort_unless($this->canManage($request, $conv), 403);
+        $name = trim((string) $request->validate(['name' => 'required|string|max:255'])['name']);
+        if ($name === '') return response()->json(['error' => 'Give the group a name.'], 422);
+        if ($name === $conv->name) return response()->json(['ok' => true, 'name' => $name]);
+
+        $old = $conv->name;
+        $conv->update(['name' => $name]);
+        $me = $request->user();
+        $msg = $this->say($conv, $me, $me->name . ' renamed the group from "' . $old . '" to "' . $name . '".');
+        $this->tell($conv, [], $msg, $me);
+
+        return response()->json(['ok' => true, 'name' => $name]);
+    }
+
+    /** Delete the whole group and everything said in it, for everybody (managers only). */
+    public function destroy(Request $request, int $id): JsonResponse
+    {
+        $conv = $this->group($request, $id);
+        abort_unless($this->canManage($request, $conv), 403);
+        $ids = $conv->audienceIds();
+        $conv->delete();       // members and messages go with it (foreign keys cascade), calls just lose the link
+        Realtime::publishToUsers($ids, 'chat.changed', ['c' => $id, 'k' => 'new', 'm' => 0, 'by' => $request->user()->id]);
+
+        return response()->json(['ok' => true]);
+    }
+
     /** Remove someone (managers), or leave yourself (anyone in the group). */
     public function remove(Request $request, int $id, int $userId): JsonResponse
     {

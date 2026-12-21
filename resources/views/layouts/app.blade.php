@@ -3984,7 +3984,7 @@ window.ChatAbout = (function () {
             const isGroup = d.type !== 'direct' && d.type !== 'notes';
             let h = '<div style="' + card + 'text-align:center;padding:20px 16px;">' +
                 (d.avatar ? '<img src="' + esc(d.avatar) + '" style="width:90px;height:90px;border-radius:50%;object-fit:cover;margin-bottom:10px;" alt="">' : '<div style="width:90px;height:90px;border-radius:50%;background:#dfe9ec;display:flex;align-items:center;justify-content:center;margin:0 auto 10px;font-size:34px;color:#8aa;"><i class="fas fa-' + (d.type === 'notes' ? 'bookmark' : 'users') + '"></i></div>') +
-                '<div style="font-size:18px;font-weight:600;color:#333;">' + esc(d.name) + '</div>' +
+                '<div style="font-size:18px;font-weight:600;color:#333;">' + esc(d.name) + (d.type === 'group' && mem && mem.canManage ? ' <button type="button" data-rename title="Change the group name" style="border:none;background:none;color:#1a8fbf;cursor:pointer;font-size:14px;padding:2px 6px;"><i class="fas fa-pen"></i></button>' : '') + '</div>' +
                 '<div style="font-size:13.5px;color:#7d8790;margin-top:2px;">' + esc(isGroup ? d.members + ' members' : (d.type === 'notes' ? 'Only you can see this chat' : (d.subtitle || 'Direct message'))) + '</div></div>';
             if (isGroup && mem) {
                 const av = u => u.avatar ? '<img src="' + esc(u.avatar) + '" style="width:36px;height:36px;border-radius:50%;object-fit:cover;flex-shrink:0;" alt="">'
@@ -3996,7 +3996,8 @@ window.ChatAbout = (function () {
                         '<div style="flex:1;min-width:0;"><div style="font-size:14.5px;color:#333;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(u.name) + (u.id === mem.me ? ' <span style="color:#a0aab1;">(you)</span>' : '') + '</div>' +
                         ((u.position || u.creator) ? '<div style="font-size:12px;color:#a0aab1;">' + esc(u.creator ? 'Created the group' + (u.position ? ' · ' + u.position : '') : u.position) + '</div>' : '') + '</div>' +
                         (mem.canManage && u.id !== mem.me ? '<button type="button" data-rm="' + u.id + '" title="Remove from group" style="border:none;background:none;color:#c0c7cc;font-size:16px;cursor:pointer;padding:4px 6px;"><i class="fas fa-xmark"></i></button>' : '') + '</div>').join('') +
-                    '<div data-leave style="border-top:1px solid #f1f3f5;margin-top:4px;padding:10px 0 2px;color:#e0483e;font-size:14.5px;font-weight:500;cursor:pointer;"><i class="fas fa-right-from-bracket" style="margin-right:8px;"></i>Leave group</div></div>';
+                    '<div data-leave style="border-top:1px solid #f1f3f5;margin-top:4px;padding:10px 0 2px;color:#e0483e;font-size:14.5px;font-weight:500;cursor:pointer;"><i class="fas fa-right-from-bracket" style="margin-right:8px;"></i>Leave group</div>' +
+                    (mem.canManage ? '<div data-delgroup style="padding:8px 0 2px;color:#e0483e;font-size:14.5px;font-weight:500;cursor:pointer;"><i class="fas fa-trash" style="margin-right:8px;"></i>Delete group</div>' : '') + '</div>';
             }
             h += '<div style="' + card + '">' +
                 '<div data-go="links" style="' + rowBtn + '"><i class="fas fa-link" style="color:#1a8fbf;width:20px;text-align:center;"></i><span style="flex:1;color:#1a8fbf;font-size:15px;font-weight:500;">All links</span><span style="background:#e4e9ec;color:#7d8790;border-radius:10px;font-size:12px;font-weight:600;padding:2px 9px;">' + (links.length >= 300 ? '300+' : links.length) + '</span></div></div>';
@@ -4011,6 +4012,8 @@ window.ChatAbout = (function () {
             panel.querySelectorAll('[data-add]').forEach(el => el.onclick = () => show('add'));
             panel.querySelectorAll('[data-rm]').forEach(el => el.onclick = () => removeMember(+el.dataset.rm));
             panel.querySelectorAll('[data-leave]').forEach(el => el.onclick = () => removeMember(mem.me));
+            panel.querySelectorAll('[data-rename]').forEach(el => el.onclick = renameGroup);
+            panel.querySelectorAll('[data-delgroup]').forEach(el => el.onclick = deleteGroup);
             panel.querySelectorAll('[data-go]').forEach(el => el.onclick = () => show(el.dataset.go));
             panel.querySelectorAll('[data-open]').forEach(el => el.onclick = () => openImg(el.dataset.open));
         }
@@ -4047,6 +4050,31 @@ window.ChatAbout = (function () {
         async function loadMembers() {
             try { const r = await fetch(API_BASE + '/api/chat/convs/' + cfg.convId() + '/members', { headers: { 'Accept': 'application/json' } }); mem = r.ok ? await r.json() : null; } catch (e) { mem = null; }
             if (mem && data) { data.members = mem.members.length; const sub = document.getElementById('cp-rh-sub'); if (sub && /members$/.test(sub.textContent)) sub.textContent = mem.members.length + ' members'; }
+        }
+        function renameGroup() {
+            const box = panel.querySelector('[data-rename]').parentNode;
+            box.innerHTML = '<input data-nm type="text" maxlength="255" value="' + esc(data.name) + '" style="width:80%;box-sizing:border-box;border:1px solid #1a8fbf;border-radius:8px;padding:7px 10px;font-size:16px;text-align:center;outline:none;">' +
+                ' <button type="button" data-nmsave style="border:none;background:#1a8fbf;color:#fff;border-radius:8px;padding:7px 12px;font-weight:600;cursor:pointer;">Save</button>';
+            const inp = box.querySelector('[data-nm]'); inp.focus(); inp.select();
+            const save = async () => {
+                const name = inp.value.trim();
+                if (!name || name === data.name) { show('main'); return; }
+                const r = await fetch(API_BASE + '/api/chat/convs/' + cfg.convId() + '/name', { method: 'PATCH', headers: jsonHdr, body: JSON.stringify({ name }) });
+                if (!r.ok) { if (window.showToast) showToast('Could not change the name.'); return; }
+                data.name = name;
+                ['cp-rh-name'].forEach(i => { const el = document.getElementById(i); if (el) el.textContent = name; });
+                if (window.cpLoad) cpLoad(); if (window.chatLoadConvs) chatLoadConvs();
+                if (window.showToast) showToast('Name changed.');
+                show('main');
+            };
+            box.querySelector('[data-nmsave]').onclick = save;
+            inp.onkeydown = e => { if (e.key === 'Enter') save(); else if (e.key === 'Escape') show('main'); };
+        }
+        async function deleteGroup() {
+            if (!confirm('Delete the group "' + data.name + '" and all its messages for everyone? This cannot be undone.')) return;
+            const r = await fetch(API_BASE + '/api/chat/convs/' + cfg.convId(), { method: 'DELETE', headers: jsonHdr });
+            if (!r.ok) { if (window.showToast) showToast('Could not delete the group.'); return; }
+            location.reload();
         }
         async function removeMember(uid) {
             const self = uid === mem.me, u = mem.members.find(m => m.id === uid);

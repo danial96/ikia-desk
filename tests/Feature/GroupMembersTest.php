@@ -121,4 +121,50 @@ class GroupMembersTest extends TestCase
         $this->assertStringContainsString("grpFilter(this,'cp-group-members')", $chat);
         $this->assertStringNotContainsString('max-height:400px;overflow-y:auto;"></div>', $chat);
     }
+
+    public function test_the_creator_and_admins_can_rename_a_group_but_members_cannot(): void
+    {
+        $owner = $this->emp(); $member = $this->emp(); $admin = $this->emp('admin');
+        $c = $this->group($owner, [$member, $admin]);
+
+        $this->actingAs($member)->patchJson("/api/chat/convs/{$c->id}/name", ['name' => 'Hijacked'])->assertForbidden();
+        $this->assertSame('Dev Team', $c->fresh()->name);
+
+        $this->actingAs($owner)->patchJson("/api/chat/convs/{$c->id}/name", ['name' => 'Platform Team'])->assertOk()->assertJson(['name' => 'Platform Team']);
+        $this->assertSame('Platform Team', $c->fresh()->name);
+        $this->assertTrue(Message::where('conversation_id', $c->id)->where('content', 'like', '%renamed the group from "Dev Team" to "Platform Team"%')->exists());
+
+        $this->actingAs($admin)->patchJson("/api/chat/convs/{$c->id}/name", ['name' => '  Ops  '])->assertOk();
+        $this->assertSame('Ops', $c->fresh()->name);
+
+        $this->actingAs($owner)->patchJson("/api/chat/convs/{$c->id}/name", ['name' => '   '])->assertStatus(422);
+    }
+
+    public function test_deleting_a_group_removes_it_and_its_messages_but_only_for_managers(): void
+    {
+        $owner = $this->emp(); $member = $this->emp();
+        $c = $this->group($owner, [$member]);
+        Message::create(['conversation_id' => $c->id, 'user_id' => $owner->id, 'content' => 'hi']);
+
+        $this->actingAs($member)->deleteJson("/api/chat/convs/{$c->id}")->assertForbidden();
+        $this->assertNotNull(Conversation::find($c->id));
+
+        $this->actingAs($owner)->deleteJson("/api/chat/convs/{$c->id}")->assertOk();
+        $this->assertNull(Conversation::find($c->id));
+        $this->assertSame(0, Message::withTrashed()->where('conversation_id', $c->id)->count());
+        $this->assertDatabaseMissing('conversation_members', ['conversation_id' => $c->id]);
+    }
+
+    public function test_general_direct_and_notes_chats_cannot_be_renamed_or_deleted(): void
+    {
+        $a = $this->emp('super_admin'); $b = $this->emp();
+        $direct = Conversation::create(['type' => 'direct', 'created_by' => $a->id]);
+        $direct->members()->attach([$a->id, $b->id]);
+        $general = Conversation::create(['type' => 'general', 'name' => 'General', 'created_by' => $a->id]);
+
+        $this->actingAs($a)->patchJson("/api/chat/convs/{$general->id}/name", ['name' => 'X'])->assertNotFound();
+        $this->actingAs($a)->deleteJson("/api/chat/convs/{$general->id}")->assertNotFound();
+        $this->actingAs($a)->deleteJson("/api/chat/convs/{$direct->id}")->assertNotFound();
+        $this->assertNotNull(Conversation::find($direct->id));
+    }
 }

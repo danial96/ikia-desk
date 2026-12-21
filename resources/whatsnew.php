@@ -204,4 +204,10 @@ return [
             'Fixed: when making a new group the whole list of people now scrolls properly, and there is a search box to find someone.',
         ],
     ],
+    [
+        'id' => 32, 'date' => '2026-12-21',
+        'items' => [
+            'New: the person who made a group, and admins, can change the group name (pen icon in the Members panel) or delete the whole group.',
+        ],
+    ],
 ];
